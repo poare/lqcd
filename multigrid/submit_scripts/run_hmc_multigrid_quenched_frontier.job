@@ -105,6 +105,7 @@ CORRTOL=${CORRTOL:-1e-1}
 CORRNRHS=${CORRNRHS:-12}                 # must divide the basis size, 60
 CORRMAXRESTARTS=${CORRMAXRESTARTS:-4}    # restarts of Outer.Nstep per correction batch
 CORRITERS=${CORRITERS:-0}                # >0: exactly this many MG iterations per correction batch, CORRTOL and CORRMAXRESTARTS unused
+CORRPROJECTENDS=${CORRPROJECTENDS:-0}    # 1: A w = Q dA v with the plain A and V-cycle, then Q once on w; 0: Q in every iteration
 CORROPERATOR=${CORROPERATOR:-new}         # new: A(U) on the left of the correction; old: A at the last update
 CORRRECOARSEN=${CORRRECOARSEN:-0}        # 1 (CORROPERATOR new): rebuild the coarse operators at U before the correction's V-cycle
 CORRPRECON=${CORRPRECON:-mg}             # mg: mrhs GCR with the V-cycle; none: plain GCR per vector
@@ -262,6 +263,7 @@ cat << EOF > $PARAMS
     <TwinBaselineEvery>$TWINBASELINEEVERY</TwinBaselineEvery>
     <SolveMGEvery>$SOLVEMGEVERY</SolveMGEvery>
     <CorrIterations>$CORRITERS</CorrIterations>
+    <CorrProjectEnds>$CORRPROJECTENDS</CorrProjectEnds>
     <MultiGrid>
       <Setup>
         <Block1>$(elems "$BLOCK1")</Block1>
