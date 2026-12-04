@@ -1,0 +1,52 @@
+#!/bin/bash
+
+# pv-inv-spec projection test on ckpoint_EODWF_lat.125 (8^4), Shamir (b = 1, c = 0), one job for all Ls:
+#   sbatch run_pvdagpv_projection_8.job
+# Example_pvdagpv_spec: PV^dag PV spectrum, Rayleigh quotients, s-profiles, and the projection of PV^dag M onto the span of the
+# Nk PV^dag PV eigenvectors (PVdagPV_projected.txt: K_ij = <v_i, PV^dag M v_j>, G_ij = <v_i, v_j>). The eigenvalues of G^-1 K
+# are the roots of the secular equation for PV^dag M truncated to these modes (note pv-inv-spec.md, section 10.2); compare
+# them with the PV^dag M eigenvalues of 443017-443020 and 443319-443320.
+
+#SBATCH --job-name=pvdagpv_proj_8
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 8:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+LS_LIST=${LS_LIST:-"8 16 24 32"}
+mass=0.1
+M5=${M5:-1.2,1.4,1.6,1.8}
+KERNEL='--b 1.0 --c 0.0'          # Shamir
+
+root="ckpoint_EODWF_lat.125"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/ckpoint_EODWF_lat.125"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=1.2.2.2
+vol=8.8.8.8
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+OPT2='  --auto-tune --verbose_add cg_performance '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+Nm=80; Nk=40; maxIter=10000; Nstop=30
+for Ls in ${LS_LIST}; do
+  runname="PVdagPV_Shamir_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_proj_${SLURM_JOB_ID}"
+  mkdir -p ${specDir}/${runname}
+  $MPIRUN ./Example_pvdagpv_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} ${KERNEL} ${OPT} ${OPT2} > ${logDir}/${runname}.log
+done
