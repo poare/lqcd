@@ -1,0 +1,60 @@
+#!/bin/bash
+
+# pv-inv-spec on ckpoint_lat.4000 (16^3 x 32), Shamir (b = 1, c = 0), m = 0.1, PV^dag M and PV^dag PV only (no PV solves).
+# One job per (Ls, M5):
+#   Ls=16 M5=1.4 sbatch --export=ALL run_pvdagm_pvdagpv_16x32.job
+# Step 1: Example_pvinv_vs_pvdagm_spec --noPVinv, PV^dag M spectrum; eigenvectors to the GPFS staging area (machines.md, sdcc).
+# Step 2: Example_pvdagpv_spec, PV^dag PV spectrum, Rayleigh quotients, s-profiles and the projection of PV^dag M onto the
+#         PV^dag PV eigenvectors (PVdagPV_projected.txt); no eigenvectors saved.
+# Compare with the 8^4 Shamir runs 443017-443020, 443319-443320 and 444776.
+
+#SBATCH --job-name=pvdagm_16x32
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+Ls=${Ls:-16}                      # set per job: Ls=32 M5=1.8 sbatch --export=ALL ...
+M5=${M5:-1.8}
+mass=0.1
+KERNEL='--b 1.0 --c 0.0'          # Shamir
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+evecRoot="/hpcgpfs01/work/lqcd/staging/RBC/${root}/ks_evecs"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+OPT2='  --auto-tune --verbose_add cg_performance '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+# Step 1: PV^dag M, eigenvectors to staging
+Nm=40; Nk=20; maxIter=10000; Nstop=15; rf="EvalNormSmall"
+runname="PVdagM_Shamir_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_${SLURM_JOB_ID}"
+evecDir="${evecRoot}/PVdagM_Shamir_Ls${Ls}_Nm${Nm}_Nk${Nk}_Niter${maxIter}_m0p1_${SLURM_JOB_ID}"
+mkdir -p ${specDir}/${runname} ${evecDir}
+$MPIRUN ./Example_pvinv_vs_pvdagm_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} ${rf} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} ${KERNEL} --noPVinv --evecDir ${evecDir} ${OPT} ${OPT2} > ${logDir}/${runname}.log
+
+# Step 2: PV^dag PV and the projection
+Nm=80; Nk=40; maxIter=10000; Nstop=30
+runname="PVdagPV_Shamir_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_proj_${SLURM_JOB_ID}"
+mkdir -p ${specDir}/${runname}
+$MPIRUN ./Example_pvdagpv_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} ${KERNEL} ${OPT} ${OPT2} > ${logDir}/${runname}.log
