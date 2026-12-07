@@ -108,6 +108,7 @@ CORRITERS=${CORRITERS:-0}                # >0: exactly this many MG iterations p
 CORRPROJECTENDS=${CORRPROJECTENDS:-0}    # 1: A w = Q dA v with the plain A and V-cycle, then Q once on w; 0: Q in every iteration; 2: no Q anywhere; 3: A w = dA v, then Q once on w
 CORRBLOCKPROJECT=${CORRBLOCKPROJECT:-0}  # 1: Q_b = 1 - P P^dag on w after the update solve (keep only the part that moves the coarse space); 2: also on the right-hand side; 0: off
 KILLAFTERCAPS=${KILLAFTERCAPS:-0}        # >0: end the run after this many force solves in a row at the outer cap; 0: off
+CORRFNSTEP=${CORRFNSTEP:-0}              # >0: fine smoother GCR steps in the update's V-cycle only (the force solve keeps FNSTEP); 0: same as FNSTEP
 CORROPERATOR=${CORROPERATOR:-new}         # new: A(U) on the left of the correction; old: A at the last update
 CORRRECOARSEN=${CORRRECOARSEN:-0}        # 1 (CORROPERATOR new): rebuild the coarse operators at U before the correction's V-cycle
 CORRPRECON=${CORRPRECON:-mg}             # mg: mrhs GCR with the V-cycle; none: plain GCR per vector
@@ -268,6 +269,7 @@ cat << EOF > $PARAMS
     <CorrProjectEnds>$CORRPROJECTENDS</CorrProjectEnds>
     <CorrBlockProject>$CORRBLOCKPROJECT</CorrBlockProject>
     <KillAfterCaps>$KILLAFTERCAPS</KillAfterCaps>
+    <CorrFineNstep>$CORRFNSTEP</CorrFineNstep>
     <MultiGrid>
       <Setup>
         <Block1>$(elems "$BLOCK1")</Block1>
