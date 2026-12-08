@@ -1,0 +1,44 @@
+#!/bin/bash
+
+# pv-inv-spec Krein Petrov-Galerkin MG test on ckpoint_lat.4000 (16^3 x 32), Shamir (b = 1, c = 0), Ls 16, M5 1.8, m 0.001.
+#   sbatch run_pvdagm_mg_krein_16x32.job
+# Example_pvdagm_multigrid_nb40 --krein, parameters in pvdagm_mg_krein_16x32.xml (next to this script):
+#   1. generates a 40-vector basis for A = PV^dag M and prints its nulliness as right vectors (rq_R, nul_R)
+#      and, for w = G5R5 M v, as left vectors (rq_L, nul_L)   [KREIN BASIS lines];
+#   2. Galerkin coarsening P^dag A P and an MG solve;
+#   3. Krein coarsening P^dag B P, B = M^dag G5R5 PV^dag M, with restriction P^dag M^dag G5R5, on the SAME basis and
+#      source, and the same MG solve. Compare the two FINAL residuals, outer iteration counts and times.
+# Block1 must be >= 3 in every direction (B reaches three fine hops); 4.4.4.4 gives coarse 4.4.4.8, coarse-coarse 2.2.2.4.
+
+#SBATCH --job-name=mg_krein_16x32
+#SBATCH --nodes=2
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nodes=2
+nproc=2
+MPIRUN='srun -N2 -n'${nproc}
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+params="${homedir}/lqcd/multigrid/submit_scripts/pvdagm_mg_krein_16x32.xml"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=1.1.1.2
+vol=16.16.16.32
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+runname="MG_Krein_Shamir_Ls16_m0.001_nb40_${SLURM_JOB_ID}"
+$MPIRUN ./Example_pvdagm_multigrid_nb40 --pvdagm-params ${params} --krein --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/${runname}.log
