@@ -1,0 +1,43 @@
+#!/bin/bash
+
+# pv-inv-spec left-basis MG test on ckpoint_lat.4000 (16^3 x 32), Shamir (b = 1, c = 0), Ls 16, M5 1.8, m 0.001.
+#   sbatch run_pvdagm_mg_leftbasis_16x32.job
+# Example_pvdagm_multigrid_nb40 --leftbasis, with the parameters of the Krein test 445697 (pvdagm_mg_krein_16x32.xml):
+#   1. generates 40 right vectors V for A = PV^dag M (SETUP line: time per vector), Galerkin coarsening and MG solve;
+#   2. maps each to a left vector eta v = PV^{-1} G5R5 v, one red-black PV solve each (PV MAP lines: time, CG iterations);
+#   3. Galerkin MG solves on the left basis eta V, on the paired basis {V[:20], eta V[:20]}, and on V[:20] alone,
+#      all on the same source. BASIS lines give rq = <u|A|u>, nul_R = |A u|, nul_L = |A^dag u| for each vector.
+# Run 1 should reproduce the Galerkin solve of 445697 (74 outer iterations).
+
+#SBATCH --job-name=mg_leftbasis_16x32
+#SBATCH --nodes=2
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 4:00:00
+
+nodes=2
+nproc=2
+MPIRUN='srun -N2 -n'${nproc}
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+params="${homedir}/lqcd/multigrid/submit_scripts/pvdagm_mg_krein_16x32.xml"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=1.1.1.2
+vol=16.16.16.32
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+runname="MG_LeftBasis_Shamir_Ls16_m0.001_nb40_${SLURM_JOB_ID}"
+$MPIRUN ./Example_pvdagm_multigrid_nb40 --pvdagm-params ${params} --leftbasis --pv-tol 1e-6 --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/${runname}.log
