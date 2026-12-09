@@ -1,0 +1,57 @@
+#!/bin/bash
+
+# pv-inv-spec first run on ckpoint_lat.2780 (32^3 x 64, RBC 32I, Iwasaki beta 2.25): one (Ls, M5) point, to time
+# PV^dag M Krylov-Schur at 16x the 16^3 x 32 volume before any scan. One job per kernel:
+#   kernel=mobius sbatch --export=ALL run_pvdagm_timing_32x64.job
+#   kernel=shamir sbatch --export=ALL run_pvdagm_timing_32x64.job
+# Example_pvinv_vs_pvdagm_spec --noPVinv --noEvecs --residuals (Grid 7a812295): PV^dag M (Nm 40, Nk 20, Nstop 15) at
+# Ls 16, M5 1.8, m 0.1; PVdagM_evals.txt and PVdagM_krein.txt (theta_RQ, true residual, sigma per eigenvector) into
+# ${specDir}/${runname}/M5_1.80/. No eigenvectors written. The Krylov-Schur time is logged as "PV^dag M Krylov-Schur time".
+# For scale: the Wilson Krylov-Schur on this config (415879: Nm 64, Nk 32, 8 ranks, EvalReSmall) took 10.6 h.
+
+#SBATCH --job-name=pvdagm_32x64
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+kernel=${kernel:-mobius}
+Ls=${Ls:-16}
+M5LIST=${M5LIST:-1.8}
+mass=0.1
+case ${kernel} in
+  mobius) KERNEL='--b 1.5 --c 0.5'; tag="Mobius" ;;
+  shamir) KERNEL='--b 1.0 --c 0.0'; tag="Shamir" ;;
+  *) echo "kernel must be mobius or shamir"; exit 1 ;;
+esac
+
+root="ckpoint_lat.2780"
+homedir=/sdcc/u/poare
+inFile="${homedir}/configs/32I/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=1.2.2.2
+vol=32.32.32.64
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+OPT2='  --auto-tune --verbose_add cg_performance '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+Nm=40; Nk=20; maxIter=10000; Nstop=15; rf="EvalNormSmall"
+runname="PVdagM_${tag}_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_M5scan_${SLURM_JOB_ID}"
+mkdir -p ${specDir}/${runname}
+$MPIRUN ./Example_pvinv_vs_pvdagm_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} ${rf} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5LIST} ${KERNEL} --noPVinv --noEvecs --residuals ${OPT} ${OPT2} > ${logDir}/${runname}.log
