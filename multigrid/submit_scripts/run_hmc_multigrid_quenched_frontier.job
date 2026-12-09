@@ -172,14 +172,15 @@ SAVE=/lustre/orion/phy157/proj-shared/phy157_dwf/poare/subspaces/ckpoint_lat.100
 CONFIG=/lustre/orion/phy157/proj-shared/phy157_dwf/paboyle/configs/ckpoint_lat.1000   # ~/ckpoint_lat.1000 links here
 BIN=$BUILD/examples/Example_hmc_multigrid_quenched_frontier
 COMPACT=${COMPACT:-/ccs/home/poare/lqcd/multigrid/python_scripts/qhmc_compact.py}   # writes $LOGDIR/mghmc_compact/<log>_compact.log
-LOGDIR=/ccs/home/poare/lqcd/multigrid/logs/ckpoint_lat.1000
+LOGDIR=/ccs/home/poare/lqcd/multigrid/logs/ckpoint_lat.1000                          # params XML and compact log (home)
+FULLLOGDIR=/lustre/orion/phy157/proj-shared/phy157_dwf/poare/logs/ckpoint_lat.1000   # full log, ~0.5 GB per run (Lustre)
 
 for f in $CONFIG $BIN $SAVE; do
   [ -r $f ] || { echo "NOT READABLE: $f -- stopping"; exit 1; }
 done
 
-mkdir -p $LOGDIR
-LOG=$LOGDIR/MG_QHMC_${SLURM_JOB_ID}.log
+mkdir -p $LOGDIR $FULLLOGDIR
+LOG=$FULLLOGDIR/MG_QHMC_${SLURM_JOB_ID}.log
 PARAMS=$LOGDIR/MG_QHMC_${SLURM_JOB_ID}.params.xml
 ( cd $GRIDROOT && echo "Grid $(git rev-parse HEAD) $(git status --short | wc -l) modified" )
 
@@ -327,16 +328,16 @@ run_step () {
   rc=$?
   kill $WATCH 2>/dev/null
   echo "===== END STEP $name exit $rc =====" >> $LOG
-  python3 $COMPACT $LOG || echo "  compact log failed: python3 $COMPACT $LOG"
+  python3 $COMPACT $LOG --outdir $LOGDIR/mghmc_compact || echo "  compact log failed: python3 $COMPACT $LOG --outdir $LOGDIR/mghmc_compact"
   echo "step $name exit $rc"
-  sed -n "/===== STEP $name /,/===== END STEP $name /p" $LOG > step.tmp
-  if grep -q "Bus error\|Memory access fault\|NO_TRANSLATION\|CANCELLED" step.tmp; then
-    echo "  FAULT:"; grep -h "Bus error\|Memory access fault\|NO_TRANSLATION\|CANCELLED" step.tmp | head -5 | cut -c1-160
+  sed -n "/===== STEP $name /,/===== END STEP $name /p" $LOG > $FULLLOGDIR/step_${SLURM_JOB_ID}.tmp
+  if grep -q "Bus error\|Memory access fault\|NO_TRANSLATION\|CANCELLED" $FULLLOGDIR/step_${SLURM_JOB_ID}.tmp; then
+    echo "  FAULT:"; grep -h "Bus error\|Memory access fault\|NO_TRANSLATION\|CANCELLED" $FULLLOGDIR/step_${SLURM_JOB_ID}.tmp | head -5 | cut -c1-160
   fi
   echo "  last setup stage and results:"
   grep -h "QHMC-\|CoarsenOperator, batch\|GUARD\|GALERKIN CERTIFICATE\|dense ||A Ainv\|Nrhs .* total\|FINAL Nrhs.*worst\|Fouter MrhsPGCR: Converged" \
-       step.tmp | cut -c1-160
-  tail -3 step.tmp | cut -c1-160
+       $FULLLOGDIR/step_${SLURM_JOB_ID}.tmp | cut -c1-160
+  tail -3 $FULLLOGDIR/step_${SLURM_JOB_ID}.tmp | cut -c1-160
   sleep 30
   STEPNO=$((STEPNO+1))
 }
@@ -347,7 +348,7 @@ if [ -z "$SCAN" ]; then
 else
   for entry in ${SCAN//\// }; do
     MODE=${entry%%:*}; TRAJL=${entry#*:}
-    LOG=$LOGDIR/MG_QHMC_${SLURM_JOB_ID}_${MODE}_eps${TRAJL}.log
+    LOG=$FULLLOGDIR/MG_QHMC_${SLURM_JOB_ID}_${MODE}_eps${TRAJL}.log
     PARAMS=$LOGDIR/MG_QHMC_${SLURM_JOB_ID}_${MODE}_eps${TRAJL}.params.xml
     start_run
     run_step qhmc $BIN
