@@ -1,0 +1,68 @@
+#!/bin/bash
+
+# pv-inv-spec Ls x M5 scan on ckpoint_lat.4000 (16^3 x 32), m 0.1, Mobius (b 1.5, c 0.5) or Shamir (b 1, c 0),
+# with true residuals for every eigenvector. One job per (kernel, Ls); each job covers M5 = 1.2, 1.4, 1.6, 1.8:
+#   kernel=mobius Ls=8 sbatch --export=ALL run_pvdagm_scan_16x32.job
+# Step 1: Example_pvinv_vs_pvdagm_spec --noPVinv, PV^dag M (Nm 40, Nk 20) at every M5; eigenvalues to
+#         ${specDir}/${runname}/M5_<M5>/, eigenvectors to the GPFS staging area ${evecDir}/M5_<M5>/.
+# Step 2: Example_pvdagm_krein at every M5, on the eigenvectors of step 1: theta_RQ = <R|A|R>, resid = |A R - theta R|
+#         and sigma per eigenvector into ${specDir}/${runname}/M5_<M5>/PVdagM_krein.txt (plus NOSOLVE lines in the log).
+# Compare with the 8^4 scans 441805-441808 (Mobius) and 443017-443320 (Shamir), and the 16^3 Shamir runs 444809-444812.
+# Eigenvectors: about 0.8 GB per vector at Ls 32, so 20 x 4 x (Ls/32) x 16 GB per job; check `quota -s` on staging first.
+
+#SBATCH --job-name=pvdagm_scan_16x32
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+kernel=${kernel:-mobius}          # set per job: kernel=shamir Ls=24 sbatch --export=ALL ...
+Ls=${Ls:-16}
+M5LIST=${M5LIST:-1.2,1.4,1.6,1.8}
+mass=0.1
+case ${kernel} in
+  mobius) KERNEL='--b 1.5 --c 0.5'; tag="Mobius" ;;
+  shamir) KERNEL='--b 1.0 --c 0.0'; tag="Shamir" ;;
+  *) echo "kernel must be mobius or shamir"; exit 1 ;;
+esac
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+evecRoot="/hpcgpfs01/work/lqcd/staging/RBC/${root}/ks_evecs"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+OPT2='  --auto-tune --verbose_add cg_performance '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+# Step 1: PV^dag M at every M5, eigenvectors to staging
+Nm=40; Nk=20; maxIter=10000; Nstop=15; rf="EvalNormSmall"
+runname="PVdagM_${tag}_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_M5scan_${SLURM_JOB_ID}"
+evecDir="${evecRoot}/${runname}"
+mkdir -p ${specDir}/${runname} ${evecDir}
+$MPIRUN ./Example_pvinv_vs_pvdagm_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} ${rf} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5LIST} ${KERNEL} --noPVinv --evecDir ${evecDir} ${OPT} ${OPT2} > ${logDir}/${runname}.log
+
+# Step 2: true residuals (and Krein signature) for every eigenvector
+for M5 in ${M5LIST//,/ }; do
+  M5f=$(printf "%.2f" ${M5})
+  dir="${specDir}/${runname}/M5_${M5f}"
+  $MPIRUN ./Example_pvdagm_krein ${inFile} ${dir}/PVdagM_evals.txt ${evecDir}/M5_${M5f}/PVdagM_evecs ${dir} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} ${KERNEL} ${OPT} > ${logDir}/PVdagM_krein_${tag}_Ls${Ls}_M5_${M5f}_${SLURM_JOB_ID}.log
+done
