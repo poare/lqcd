@@ -1,0 +1,179 @@
+#!/bin/bash -l
+#SBATCH --job-name=mg-leftbasis
+#SBATCH --nodes=36
+#SBATCH --ntasks-per-node=8
+#SBATCH --cpus-per-task=7
+#SBATCH --gpus-per-node=8
+#SBATCH -p batch
+#SBATCH --time=2:00:00
+#SBATCH --account=phy157_dwf
+#SBATCH --gpu-bind=none
+#SBATCH --exclusive
+#SBATCH --mem=0
+#SBATCH -S 0
+#SBATCH --exclude=frontier06752,frontier02678
+
+##############################################################################
+# pv-inv-spec basis doubling on the 48^3x96 ckpoint_lat.1000, no HMC: the
+# Frontier version of the SDCC 16^3 test run_pvdagm_mg_leftbasis_16x32.job,
+# with 60 vectors.  Example_pvdagm_multigrid --leftbasis:
+#   1. the right basis V: 60 vectors of A = PV^dag M by CreateSubspaceGCR
+#      (SETUP line), saved to SUBSPACE; Galerkin coarsening and an MG solve;
+#   2. the left basis eta V, eta v = PV^{-1} G5R5 v, one red-black PV solve per
+#      vector to --pv-tol (PV MAP lines: time, CG iterations);
+#   3. Galerkin MG solves on eta V, on the paired basis {V[:30], eta V[:30]},
+#      and on V[:30] alone, all on the same source.  BASIS lines give
+#      rq = <u|A|u>, nul_R = |A u|, nul_L = |A^dag u| for every vector.
+#
+# KERNEL shamir (default): b 1, c 0, where eta is exact.  No Shamir basis
+# exists for this config, so the first run generates one (~25 min: 5794529
+# took 1471 s for the Mobius basis) and saves it; later runs load it.
+# KERNEL mobius: the production basis ckpoint_lat.1000_nb60.scidac, with eta
+# only approximate.  The driver asserts Shamir for --leftbasis, so the Mobius
+# run needs that assert relaxed first.
+#   sbatch run_pvdagm_mg_leftbasis_frontier.job
+#
+# Everything else is the P0 setup of run_pvdagm_multigrid_frontier.job and the
+# MG-HMC runs: Ls 24, M5 1.8, m 0.00078, Peter's P0 cell, --device-mem 32000.
+# Nrhs 1 as on SDCC.  The outer cap is OUTERMAXIT restarts of 12 steps
+# (default 50 = 600 iterations, ~5 min at the ~0.5 s per iteration of 5783904),
+# so a basis that fails shows up as capped and does not eat the job.
+#
+# Memory: at the paired-basis step the driver holds V, eta V, the paired set and
+# RunBasis's copy, 240 fp64 vectors of ~170 MB per GCD.  If it fails at
+# hipMalloc, the watchdog ends the step.  The saved basis means a rerun skips
+# generation, and the V and eta V results are already in the log by then.
+##############################################################################
+
+KERNEL=${KERNEL:-shamir}
+PVTOL=${PVTOL:-1e-6}
+OUTERMAXIT=${OUTERMAXIT:-50}
+TIMEOUT=${TIMEOUT:-115m}
+
+GRIDROOT=${GRIDROOT:-/ccs/home/poare/GridPoare}
+BUILD=$GRIDROOT/build-rocm72
+
+source $GRIDROOT/systems/Frontier/sourceme-rocm7.2.sh
+
+SUBDIR=/lustre/orion/phy157/proj-shared/phy157_dwf/poare/subspaces
+case $KERNEL in
+  shamir) B=1.0; C=0.0; SUBSPACE=$SUBDIR/ckpoint_lat.1000_shamir_Ls24_nb60.scidac; TAG=Shamir ;;
+  mobius) B=1.5; C=0.5; SUBSPACE=$SUBDIR/ckpoint_lat.1000_nb60.scidac;             TAG=Mobius ;;
+  *) echo "KERNEL must be shamir or mobius -- stopping"; exit 1 ;;
+esac
+CONFIG=/lustre/orion/phy157/proj-shared/phy157_dwf/paboyle/configs/ckpoint_lat.1000
+BIN=$BUILD/examples/Example_pvdagm_multigrid
+LOGDIR=/ccs/home/poare/lqcd/multigrid/logs/ckpoint_lat.1000                          # params XML and summary (home)
+FULLLOGDIR=/lustre/orion/phy157/proj-shared/phy157_dwf/poare/logs/ckpoint_lat.1000   # full log (Lustre)
+
+for f in $CONFIG $BIN; do
+  [ -r $f ] || { echo "NOT READABLE: $f -- stopping"; exit 1; }
+done
+if [ -e $SUBSPACE ]; then echo "loading basis $SUBSPACE"; else echo "generating basis, saving to $SUBSPACE"; fi
+[ $KERNEL = mobius ] && [ ! -r $SUBSPACE ] && { echo "Mobius basis not readable: $SUBSPACE -- stopping"; exit 1; }
+
+mkdir -p $LOGDIR $FULLLOGDIR
+RUN=MG_LeftBasis_${TAG}_Ls24_m0.00078_nb60_${SLURM_JOB_ID}
+LOG=$FULLLOGDIR/$RUN.log
+SUMMARY=$LOGDIR/${RUN}_summary.log
+PARAMS=$LOGDIR/$RUN.params.xml
+( cd $GRIDROOT && echo "Grid $(git rev-parse HEAD) $(git status --short | wc -l) modified" )
+
+# Never strip this wrapper: distinct-GCD binding, NUMA locality, SDMA peer copies.
+cat << EOF > select_gpu
+#!/bin/bash
+export GPU_MAP=(0 1 2 3 7 6 5 4)
+export NUMA_MAP=(3 3 1 1 2 2 0 0)
+export GPU=\${GPU_MAP[\$SLURM_LOCALID]}
+export NUMA=\${NUMA_MAP[\$SLURM_LOCALID]}
+export HIP_VISIBLE_DEVICES=\$GPU
+unset ROCR_VISIBLE_DEVICES
+if [ \$SLURM_PROCID = "0" ]; then echo \$*; fi
+exec numactl -m \$NUMA -N \$NUMA \$*
+EOF
+chmod +x ./select_gpu
+
+export OMP_NUM_THREADS=7
+ulimit -c 0
+export FI_MR_CACHE_MONITOR=kdreg2
+export FI_HMEM_ROCR_USE_DMABUF=0
+export MPICH_GPU_SUPPORT_ENABLED=1
+export MPICH_SMP_SINGLE_COPY_MODE=CMA
+export MPICH_OFI_NIC_POLICY=GPU
+export GRID_ALLOC_NCACHE_LARGE=64
+
+module load libfabric
+
+OPTS="--accelerator-threads 8 --shm 4096 --shm-mpi 0 --device-mem 32000 --comms-overlap"
+vol=48.48.48.96
+MPI_GEOM=3.6.4.4
+
+# Peter's P0 cell, as in run_pvdagm_multigrid_frontier.job.  A mistyped tag
+# silently deserialises to the struct default: keep in step with
+# PVdagMMultiGridParams.h.
+cat << EOF > $PARAMS
+<?xml version="1.0"?>
+<grid>
+  <PVdagMDriver>
+    <Ls>24</Ls>
+    <Mass>0.00078</Mass>
+    <M5>1.8</M5>
+    <MobiusB>$B</MobiusB>
+    <MobiusC>$C</MobiusC>
+    <Config>$CONFIG</Config>
+    <Nrhs>1</Nrhs>
+    <SolveSingleRHS>0</SolveSingleRHS>
+    <MultiGrid>
+      <Setup>
+        <Block1><elem>2</elem><elem>2</elem><elem>3</elem><elem>3</elem></Block1>
+        <Block2><elem>4</elem><elem>4</elem><elem>2</elem><elem>4</elem></Block2>
+        <CoarsenBatch>9</CoarsenBatch>
+        <SubspaceFile>$SUBSPACE</SubspaceFile>
+        <FineSloppyComms>1</FineSloppyComms>
+        <FinePrecision>fp64</FinePrecision>
+        <RetainSubspace>0</RetainSubspace>
+      </Setup>
+      <FineSmoother>
+        <Shift>0.1</Shift><Nstep>6</Nstep><Mmax>4</Mmax>
+      </FineSmoother>
+      <CoarseSmoother>
+        <Shift>2.0</Shift><Nstep>2</Nstep><Mmax>2</Mmax>
+      </CoarseSmoother>
+      <CoarseSolver>
+        <Tol>0.05</Tol><Order>200</Order><Mmax>8</Mmax>
+      </CoarseSolver>
+      <Outer>
+        <Tol>1e-8</Tol><MaxIterations>$OUTERMAXIT</MaxIterations><Mmax>4</Mmax><Nstep>12</Nstep>
+      </Outer>
+      <Dense>
+        <LeafSpan>9</LeafSpan>
+      </Dense>
+    </MultiGrid>
+  </PVdagMDriver>
+</grid>
+EOF
+echo "=== $PARAMS ==="; cat $PARAMS; echo "=================="
+echo "log $LOG"
+: > $LOG
+
+echo "===== STEP leftbasis : $BIN =====" >> $LOG
+ls -l --time-style=long-iso $BIN >> $LOG
+# Grid prints a failed device allocation and returns NULL instead of aborting.
+( tail -n0 -F $LOG | grep -q -m1 "hipMalloc failed" \
+    && echo "WATCHDOG: hipMalloc failed, cancelling step ${SLURM_JOB_ID}.0" >> $LOG \
+    && scancel ${SLURM_JOB_ID}.0 ) &
+WATCH=$!
+timeout $TIMEOUT srun -N36 -n288 --kill-on-bad-exit=1 ./select_gpu $BIN --mpi ${MPI_GEOM} --grid $vol $OPTS \
+     --pvdagm-params $PARAMS --leftbasis --pv-tol $PVTOL --log Error,Warning,Message,Performance >> $LOG 2>&1
+rc=$?
+kill $WATCH 2>/dev/null
+echo "===== END STEP leftbasis exit $rc =====" >> $LOG
+echo "step leftbasis exit $rc"
+
+# Summary in home: everything the SDCC notebook parses, plus faults.
+grep -h -e "SETUP" -e "PV MAP" -e "BASIS" -e "=====" -e "GALERKIN CERTIFICATE" -e "MrhsPGCR" -e "Couter" \
+     -e "Converged" -e "did not converge" -e "noise *\[" -e "subspace" $LOG > $SUMMARY
+grep -h -e "Bus error" -e "Memory access fault" -e "NO_TRANSLATION" -e "CANCELLED" -e "WATCHDOG" -e "hipMalloc failed" \
+     -e "Assertion" -e "END STEP" $LOG >> $SUMMARY
+echo "summary $SUMMARY ($(wc -l < $SUMMARY) lines)"
+tail -3 $LOG | cut -c1-160
