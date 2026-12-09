@@ -1,0 +1,50 @@
+#!/bin/bash
+
+# pv-inv-spec no-solve left map on TRUE eigenvectors, ckpoint_EODWF_lat.125 (8^4), Shamir, Ls 24, m 0.1, M5 1.6 and 1.8.
+#   sbatch run_pvdagm_nosolve_evecs_8.job
+# Example_pvdagm_krein (Grid fbb575ca) on the saved PV^dag M eigenvectors R of 443319. Besides the Krein signature of
+# 445695 it logs one NOSOLVE line per eigenvector for u = G5R5 M R (normalized), which for Shamir equals eta A R and so
+# should be a left eigenvector of A = PV^dag M at theta*:
+#   lres = |A^dag u - theta u|,  nul_L = |A^dag u|,  nul_R = |A u|,  against resid/|theta| from resid = |A R - theta R|.
+# PVdagM_krein.txt is rewritten into a nosolve/ subdirectory, so 445695's copy is left untouched.
+
+#SBATCH --job-name=pvdagm_nosolve_8
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 1:00:00
+
+nodes=1
+nproc=1
+MPIRUN='srun -N1 -n'${nproc}
+
+Ls=24
+mass=0.1
+KERNEL='--b 1.0 --c 0.0'          # Shamir
+
+root="ckpoint_EODWF_lat.125"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/ckpoint_EODWF_lat.125"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specRun="${homedir}/lqcd/multigrid/spectra/${root}/PVinv_vs_PVdagM_Shamir_Ls24_m0.1_Nm40_Nk20_M5scan_443319"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=1.1.1.1
+vol=8.8.8.8
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+for M5 in 1.60 1.80; do
+  evDir="${specRun}/M5_${M5}"
+  runname="PVdagM_nosolve_Ls${Ls}_M5_${M5}_${SLURM_JOB_ID}"
+  $MPIRUN ./Example_pvdagm_krein ${inFile} ${evDir}/PVdagM_evals.txt ${evDir}/PVdagM_evecs ${evDir}/nosolve --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} ${KERNEL} ${OPT} > ${logDir}/${runname}.log
+done
