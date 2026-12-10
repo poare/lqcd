@@ -29,8 +29,9 @@
 # exists for this config, so the first run generates one (~25 min: 5794529
 # took 1471 s for the Mobius basis) and saves it; later runs load it.
 # KERNEL mobius: the production basis ckpoint_lat.1000_nb60.scidac, with eta
-# only approximate.  The driver asserts Shamir for --leftbasis, so the Mobius
-# run needs that assert relaxed first.
+# only approximate.  The driver warns (no longer stops) for --leftbasis with
+# MobiusC != 0; BASIS left nul_L shows how left-null eta V still is.
+#   KERNEL=mobius sbatch --export=ALL run_pvdagm_mg_leftbasis_frontier.job
 #   sbatch run_pvdagm_mg_leftbasis_frontier.job
 #
 # Everything else is the P0 setup of run_pvdagm_multigrid_frontier.job and the
