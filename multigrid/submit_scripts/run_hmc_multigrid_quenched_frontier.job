@@ -112,6 +112,10 @@ CORRFNSTEP=${CORRFNSTEP:-0}              # >0: fine smoother GCR steps in the up
 CORRORTHO=${CORRORTHO:-0}                # 1: orthonormalize the basis after each perturbative update (Gram-Schmidt by Cholesky); 0: off
 CORRCOMPARE=${CORRCOMPARE:-0}            # 1 (CORROPERATOR old, CORRPROJECTENDS 0): also the all-orders update (A(U) on the left) from the same basis, and the angles between the spans (QHMC-COMPARE); 0: off
 DIAGCOARSEEIG=${DIAGCOARSEEIG:-0}        # >0: that many eigenvalues of the coarse operator with the smallest real part, after the setup and each diagnostic rebuild (QHMC-COARSE-EIG); 0: off
+BLOCKREPAIRTAU=${BLOCKREPAIRTAU:-0}          # >0: after each MD step's solve, replace block directions with normalized block-Gram eigenvalue below this by fresh content (QHMC-REPAIR); 0: off
+BLOCKREPAIRVECTORS=${BLOCKREPAIRVECTORS:-2}  # fresh vectors; the most directions replaced per block
+BLOCKREPAIRSOURCE=${BLOCKREPAIRSOURCE:-0}    # 0: MG sweeps (1 - M A) f from noise; 1: PV^{-dag} v of the basis vectors with the smallest |<v|Av>|/|v|^2
+BLOCKREPAIRROUNDS=${BLOCKREPAIRROUNDS:-3}    # BLOCKREPAIRSOURCE 0: the sweeps
 CORROPERATOR=${CORROPERATOR:-new}         # new: A(U) on the left of the correction; old: A at the last update
 CORRRECOARSEN=${CORRRECOARSEN:-0}        # 1 (CORROPERATOR new): rebuild the coarse operators at U before the correction's V-cycle
 CORRPRECON=${CORRPRECON:-mg}             # mg: mrhs GCR with the V-cycle; none: plain GCR per vector
@@ -277,6 +281,10 @@ cat << EOF > $PARAMS
     <CorrOrthonormalize>$CORRORTHO</CorrOrthonormalize>
     <CorrCompare>$CORRCOMPARE</CorrCompare>
     <DiagCoarseEig>$DIAGCOARSEEIG</DiagCoarseEig>
+    <BlockRepairTau>$BLOCKREPAIRTAU</BlockRepairTau>
+    <BlockRepairVectors>$BLOCKREPAIRVECTORS</BlockRepairVectors>
+    <BlockRepairSource>$BLOCKREPAIRSOURCE</BlockRepairSource>
+    <BlockRepairRounds>$BLOCKREPAIRROUNDS</BlockRepairRounds>
     <MultiGrid>
       <Setup>
         <Block1>$(elems "$BLOCK1")</Block1>
