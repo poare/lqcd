@@ -1,0 +1,52 @@
+#!/bin/bash
+
+# pv-inv-spec on ckpoint_lat.4000 (16^3 x 32): PV^dag PV spectrum only, scanning M5, no eigenvectors saved.
+# Example_pvdagpv_spec writes per M5: PVdagPV_evals.txt (eval, ritz, rho = <v, PV^dag M v>, resid),
+# PVdagPV_profile.txt (|v_s|^2 across s) and PVdagPV_projected.txt (K_ij = <v_i, PV^dag M v_j>, Gram matrix).
+# Pairs with the PV^dag M scan run_pvdagm_scan_16x32.job (446299-446307). Shamir Ls 16, 32 at M5 1.4, 1.8 exist (444809-444812).
+#   kernel=mobius Ls=16 sbatch --export=ALL run_pvdagpv_scan_16x32.job
+#   kernel=shamir Ls=16 M5LIST=1.2,1.6 sbatch --export=ALL run_pvdagpv_scan_16x32.job
+# Timing: 444809-444812 took 30-70 min per (Ls, M5) for Shamir.
+
+#SBATCH --job-name=pvdagpv_16x32
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 12:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+kernel=${kernel:-mobius}          # mobius | shamir
+Ls=${Ls:-16}
+M5LIST=${M5LIST:-1.2,1.4,1.6,1.8}
+mass=0.1
+if [ "${kernel}" = "shamir" ]; then KERNEL='--b 1.0 --c 0.0'; tag=Shamir; else KERNEL='--b 1.5 --c 0.5'; tag=Mobius; fi
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+OPT2='  --auto-tune --verbose_add cg_performance '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+Nm=80; Nk=40; maxIter=10000; Nstop=30
+runname="PVdagPV_${tag}_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_M5scan_${SLURM_JOB_ID}"
+mkdir -p ${specDir}/${runname}
+$MPIRUN ./Example_pvdagpv_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5LIST} ${KERNEL} ${OPT} ${OPT2} > ${logDir}/${runname}.log
