@@ -39,10 +39,11 @@
 # (default 50 = 600 iterations, ~5 min at the ~0.5 s per iteration of 5783904),
 # so a basis that fails shows up as capped and does not eat the job.
 #
-# Memory: at the paired-basis step the driver holds V, eta V, the paired set and
-# RunBasis's copy, 240 fp64 vectors of ~170 MB per GCD.  If it fails at
-# hipMalloc, the watchdog ends the step.  The saved basis means a rerun skips
-# generation, and the V and eta V results are already in the log by then.
+# Memory: 6135568 ran out of GCD memory building the eta V hierarchy while the
+# right-basis one was still alive.  Since Grid ae8b2274 the driver
+# frees the right-basis hierarchy first and moves each basis into RunBasis, at most
+# 150 fp64 fine vectors of ~170 MB per GCD.  The watchdog cancels the step on a
+# device-memory failure.
 ##############################################################################
 
 KERNEL=${KERNEL:-shamir}
@@ -158,9 +159,11 @@ echo "log $LOG"
 
 echo "===== STEP leftbasis : $BIN =====" >> $LOG
 ls -l --time-style=long-iso $BIN >> $LOG
-# Grid prints a failed device allocation and returns NULL instead of aborting.
-( tail -n0 -F $LOG | grep -q -m1 "hipMalloc failed" \
-    && echo "WATCHDOG: hipMalloc failed, cancelling step ${SLURM_JOB_ID}.0" >> $LOG \
+# A failed device allocation does not end the job: Grid returns NULL on hipMalloc
+# failure, and an out-of-memory kernel dispatch (6135568: HSA_STATUS_ERROR_OUT_OF_RESOURCES,
+# then "HIP error") leaves the ranks hung in a collective until the timeout.
+( tail -n0 -F $LOG | grep -q -m1 -e "hipMalloc failed" -e "HSA_STATUS_ERROR_OUT_OF_RESOURCES" -e "HIP error" \
+    && echo "WATCHDOG: device memory failure, cancelling step ${SLURM_JOB_ID}.0" >> $LOG \
     && scancel ${SLURM_JOB_ID}.0 ) &
 WATCH=$!
 timeout $TIMEOUT srun -N36 -n288 --kill-on-bad-exit=1 ./select_gpu $BIN --mpi ${MPI_GEOM} --grid $vol $OPTS \
@@ -173,7 +176,7 @@ echo "step leftbasis exit $rc"
 # Summary in home: everything the SDCC notebook parses, plus faults.
 grep -h -e "SETUP" -e "PV MAP" -e "BASIS" -e "=====" -e "GALERKIN CERTIFICATE" -e "MrhsPGCR" -e "Couter" \
      -e "Converged" -e "did not converge" -e "noise *\[" -e "subspace" $LOG > $SUMMARY
-grep -h -e "Bus error" -e "Memory access fault" -e "NO_TRANSLATION" -e "CANCELLED" -e "WATCHDOG" -e "hipMalloc failed" \
+grep -h -e "Bus error" -e "Memory access fault" -e "NO_TRANSLATION" -e "CANCELLED" -e "WATCHDOG" -e "hipMalloc failed" -e "HSA_STATUS_ERROR" -e "HIP error" \
      -e "Assertion" -e "END STEP" $LOG >> $SUMMARY
 echo "summary $SUMMARY ($(wc -l < $SUMMARY) lines)"
 tail -3 $LOG | cut -c1-160
