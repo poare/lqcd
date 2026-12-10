@@ -7,6 +7,8 @@
 #   kernel=mobius Ls=16 sbatch --export=ALL run_pvdagpv_scan_16x32.job
 #   kernel=shamir Ls=16 M5LIST=1.2,1.6 sbatch --export=ALL run_pvdagpv_scan_16x32.job
 # Timing: 444809-444812 took 30-70 min per (Ls, M5) for Shamir.
+# Chebyshev-filtered Lanczos instead of Krylov-Schur: set CHEBY_LO (and CHEBY_ORDER, default 100).
+#   kernel=shamir Ls=16 M5LIST=1.4,1.8 CHEBY_LO=0.06 sbatch --export=ALL run_pvdagpv_scan_16x32.job
 
 #SBATCH --job-name=pvdagpv_16x32
 #SBATCH --nodes=8
@@ -46,7 +48,10 @@ export OMP_PLACES=0:64:1
 
 module load openmpi
 
+CHEBY_LO=${CHEBY_LO:-}            # set to use Chebyshev IRL; must sit above the Nstop-th eigenvalue
+CHEBY_ORDER=${CHEBY_ORDER:-100}
+if [ -n "${CHEBY_LO}" ]; then CHEBY="--cheby-lo ${CHEBY_LO} --cheby-order ${CHEBY_ORDER}"; solver=_Cheby${CHEBY_ORDER}; else CHEBY=""; solver=""; fi
 Nm=80; Nk=40; maxIter=10000; Nstop=30
-runname="PVdagPV_${tag}_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_M5scan_${SLURM_JOB_ID}"
+runname="PVdagPV_${tag}_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}${solver}_M5scan_${SLURM_JOB_ID}"
 mkdir -p ${specDir}/${runname}
-$MPIRUN ./Example_pvdagpv_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5LIST} ${KERNEL} ${OPT} ${OPT2} > ${logDir}/${runname}.log
+$MPIRUN ./Example_pvdagpv_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5LIST} ${KERNEL} ${CHEBY} ${OPT} ${OPT2} > ${logDir}/${runname}.log
