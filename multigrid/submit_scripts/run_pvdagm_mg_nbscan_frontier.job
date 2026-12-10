@@ -1,0 +1,178 @@
+#!/bin/bash -l
+#SBATCH --job-name=mg-nbscan
+#SBATCH --nodes=36
+#SBATCH --ntasks-per-node=8
+#SBATCH --cpus-per-task=7
+#SBATCH --gpus-per-node=8
+#SBATCH -p batch
+#SBATCH --time=2:00:00
+#SBATCH --account=phy157_dwf
+#SBATCH --gpu-bind=none
+#SBATCH --exclusive
+#SBATCH --mem=0
+#SBATCH -S 0
+#SBATCH --exclude=frontier06752,frontier02678
+
+##############################################################################
+# pv-inv-spec basis doubling: scan of the coarse dimension n_b on the 48^3x96
+# ckpoint_lat.1000, no HMC.  Same setup as run_pvdagm_mg_leftbasis_frontier.job
+# (6143754 Shamir, 6146927 Mobius), one srun step per build:
+#   n_b = 5, 15, 25        : Galerkin MG solve on the right basis V[:n_b]
+#   n_b = 10, 20, ..., 60  : the same, then --leftbasis --paired-only: the paired
+#                            basis {V[:n_b/2], eta V[:n_b/2]}, eta v = PV^{-1} G5R5 v
+# so right Nb, paired Nb + Nb and the control right 2Nb are all covered for
+# Nb = 5..30.  Every basis is a prefix of the same saved 60-vector basis, and
+# every step uses the same source (fixed RNG seeds).
+#
+# NBASIS is compile-time: build the binaries first with
+#   bash build_pvdagm_nbscan_frontier.sh
+# Submit one job per kernel:
+#   KERNEL=shamir sbatch --export=ALL run_pvdagm_mg_nbscan_frontier.job
+#   KERNEL=mobius sbatch --export=ALL run_pvdagm_mg_nbscan_frontier.job
+#
+# Per step: config read, load of the first n_b vectors, PV map of n_b/2 vectors
+# (~2 s each), and one or two coarsenings + solves.  Expected 4-6 min per step,
+# 40-55 min per job (small-n_b solves not yet measured).  STEPTIMEOUT caps each
+# step; the outer cap is OUTERMAXIT restarts of 12 steps, as in the left-basis job.
+##############################################################################
+
+KERNEL=${KERNEL:-shamir}
+PVTOL=${PVTOL:-1e-6}
+OUTERMAXIT=${OUTERMAXIT:-50}
+STEPTIMEOUT=${STEPTIMEOUT:-20m}
+NBLIST=${NBLIST:-"5 10 15 20 25 30 40 50 60"}
+
+GRIDROOT=${GRIDROOT:-/ccs/home/poare/GridPoare}
+BUILD=$GRIDROOT/build-rocm72
+
+source $GRIDROOT/systems/Frontier/sourceme-rocm7.2.sh
+
+SUBDIR=/lustre/orion/phy157/proj-shared/phy157_dwf/poare/subspaces
+case $KERNEL in
+  shamir) B=1.0; C=0.0; SUBSPACE=$SUBDIR/ckpoint_lat.1000_shamir_Ls24_nb60.scidac; TAG=Shamir ;;
+  mobius) B=1.5; C=0.5; SUBSPACE=$SUBDIR/ckpoint_lat.1000_nb60.scidac;             TAG=Mobius ;;
+  *) echo "KERNEL must be shamir or mobius -- stopping"; exit 1 ;;
+esac
+CONFIG=/lustre/orion/phy157/proj-shared/phy157_dwf/paboyle/configs/ckpoint_lat.1000
+LOGDIR=/ccs/home/poare/lqcd/multigrid/logs/ckpoint_lat.1000                          # params XML and summary (home)
+FULLLOGDIR=/lustre/orion/phy157/proj-shared/phy157_dwf/poare/logs/ckpoint_lat.1000   # full log (Lustre)
+
+# Every input must exist before any node time is spent: the basis is loaded, never generated here.
+for f in $CONFIG $SUBSPACE; do
+  [ -r $f ] || { echo "NOT READABLE: $f -- stopping"; exit 1; }
+done
+for N in $NBLIST; do
+  [ -r $BUILD/examples/Example_pvdagm_multigrid_nb$N ] || { echo "missing build nb$N: run build_pvdagm_nbscan_frontier.sh -- stopping"; exit 1; }
+done
+
+mkdir -p $LOGDIR $FULLLOGDIR
+RUN=MG_NbScan_${TAG}_Ls24_m0.00078_${SLURM_JOB_ID}
+LOG=$FULLLOGDIR/$RUN.log
+SUMMARY=$LOGDIR/${RUN}_summary.log
+PARAMS=$LOGDIR/$RUN.params.xml
+( cd $GRIDROOT && echo "Grid $(git rev-parse HEAD) $(git status --short | wc -l) modified" )
+
+# Never strip this wrapper: distinct-GCD binding, NUMA locality, SDMA peer copies.
+cat << EOF > select_gpu
+#!/bin/bash
+export GPU_MAP=(0 1 2 3 7 6 5 4)
+export NUMA_MAP=(3 3 1 1 2 2 0 0)
+export GPU=\${GPU_MAP[\$SLURM_LOCALID]}
+export NUMA=\${NUMA_MAP[\$SLURM_LOCALID]}
+export HIP_VISIBLE_DEVICES=\$GPU
+unset ROCR_VISIBLE_DEVICES
+if [ \$SLURM_PROCID = "0" ]; then echo \$*; fi
+exec numactl -m \$NUMA -N \$NUMA \$*
+EOF
+chmod +x ./select_gpu
+
+export OMP_NUM_THREADS=7
+ulimit -c 0
+export FI_MR_CACHE_MONITOR=kdreg2
+export FI_HMEM_ROCR_USE_DMABUF=0
+export MPICH_GPU_SUPPORT_ENABLED=1
+export MPICH_SMP_SINGLE_COPY_MODE=CMA
+export MPICH_OFI_NIC_POLICY=GPU
+export GRID_ALLOC_NCACHE_LARGE=64
+
+module load libfabric
+
+OPTS="--accelerator-threads 8 --shm 4096 --shm-mpi 0 --device-mem 32000 --comms-overlap"
+vol=48.48.48.96
+MPI_GEOM=3.6.4.4
+
+# Peter's P0 cell, as in run_pvdagm_mg_leftbasis_frontier.job.  A mistyped tag
+# silently deserialises to the struct default: keep in step with
+# PVdagMMultiGridParams.h.
+cat << EOF > $PARAMS
+<?xml version="1.0"?>
+<grid>
+  <PVdagMDriver>
+    <Ls>24</Ls>
+    <Mass>0.00078</Mass>
+    <M5>1.8</M5>
+    <MobiusB>$B</MobiusB>
+    <MobiusC>$C</MobiusC>
+    <Config>$CONFIG</Config>
+    <Nrhs>1</Nrhs>
+    <SolveSingleRHS>0</SolveSingleRHS>
+    <MultiGrid>
+      <Setup>
+        <Block1><elem>2</elem><elem>2</elem><elem>3</elem><elem>3</elem></Block1>
+        <Block2><elem>4</elem><elem>4</elem><elem>2</elem><elem>4</elem></Block2>
+        <CoarsenBatch>9</CoarsenBatch>
+        <SubspaceFile>$SUBSPACE</SubspaceFile>
+        <FineSloppyComms>1</FineSloppyComms>
+        <FinePrecision>fp64</FinePrecision>
+        <RetainSubspace>0</RetainSubspace>
+      </Setup>
+      <FineSmoother>
+        <Shift>0.1</Shift><Nstep>6</Nstep><Mmax>4</Mmax>
+      </FineSmoother>
+      <CoarseSmoother>
+        <Shift>2.0</Shift><Nstep>2</Nstep><Mmax>2</Mmax>
+      </CoarseSmoother>
+      <CoarseSolver>
+        <Tol>0.05</Tol><Order>200</Order><Mmax>8</Mmax>
+      </CoarseSolver>
+      <Outer>
+        <Tol>1e-8</Tol><MaxIterations>$OUTERMAXIT</MaxIterations><Mmax>4</Mmax><Nstep>12</Nstep>
+      </Outer>
+      <Dense>
+        <LeafSpan>9</LeafSpan>
+      </Dense>
+    </MultiGrid>
+  </PVdagMDriver>
+</grid>
+EOF
+echo "=== $PARAMS ==="; cat $PARAMS; echo "=================="
+echo "log $LOG"
+: > $LOG
+
+STEP=0                                   # srun step number: steps run in order, one per build
+for N in $NBLIST; do
+  BIN=$BUILD/examples/Example_pvdagm_multigrid_nb$N
+  if [ $((N % 2)) -eq 0 ]; then EXTRA="--leftbasis --paired-only --pv-tol $PVTOL"; else EXTRA=""; fi
+  echo "===== STEP nb$N : $BIN $EXTRA =====" >> $LOG
+  ls -l --time-style=long-iso $BIN >> $LOG
+  # Device-memory failures hang the ranks instead of ending the step (6135568): cancel it.
+  ( tail -n0 -F $LOG | grep -q -m1 -e "hipMalloc failed" -e "HSA_STATUS_ERROR_OUT_OF_RESOURCES" -e "HIP error" \
+      && echo "WATCHDOG: device memory failure, cancelling the nb$N step" >> $LOG \
+      && scancel ${SLURM_JOB_ID}.$STEP ) &
+  WATCH=$!
+  timeout $STEPTIMEOUT srun -N36 -n288 --kill-on-bad-exit=1 ./select_gpu $BIN --mpi ${MPI_GEOM} --grid $vol $OPTS \
+       --pvdagm-params $PARAMS $EXTRA --log Error,Warning,Message,Performance >> $LOG 2>&1
+  rc=$?
+  kill $WATCH 2>/dev/null
+  echo "===== END STEP nb$N exit $rc =====" >> $LOG
+  echo "step nb$N exit $rc"
+  STEP=$((STEP + 1))
+done
+
+# Summary in home: everything the notebook parses, plus faults.
+grep -h -e "STEP nb" -e "nbasis" -e "PV MAP" -e "BASIS" -e "=====" -e "GALERKIN CERTIFICATE" -e "MrhsPGCR" -e "Couter" \
+     -e "Converged" -e "did not converge" -e "subspace" $LOG > $SUMMARY
+grep -h -e "Bus error" -e "Memory access fault" -e "NO_TRANSLATION" -e "CANCELLED" -e "WATCHDOG" -e "hipMalloc failed" -e "HSA_STATUS_ERROR" -e "HIP error" \
+     -e "Assertion" $LOG >> $SUMMARY
+echo "summary $SUMMARY ($(wc -l < $SUMMARY) lines)"
+tail -3 $LOG | cut -c1-160
