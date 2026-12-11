@@ -35,6 +35,9 @@
 # MOBIUSMAP=1 adds --mobius-map: eta v = PV^{-1} G5R5 D_-^{-1} v with D_- = 1 - c D_W,
 # exact for Mobius (D^dag = J D J^{-1}, J = G5R5 D_-^{-1}); DMINUS lines log the D_- solves.
 #   KERNEL=mobius MOBIUSMAP=1 sbatch --export=ALL run_pvdagm_mg_leftbasis_frontier.job
+# LEFTGEN=1 adds --left-subspace: the left basis W is 60 near-null vectors of A^dag from
+# CreateSubspaceGCR, generated once (~26 s per vector) and saved to LEFTSUB, loaded after.
+#   KERNEL=mobius LEFTGEN=1 sbatch --export=ALL run_pvdagm_mg_leftbasis_frontier.job
 #   sbatch run_pvdagm_mg_leftbasis_frontier.job
 #
 # Everything else is the P0 setup of run_pvdagm_multigrid_frontier.job and the
@@ -55,6 +58,7 @@ PVTOL=${PVTOL:-1e-6}
 OUTERMAXIT=${OUTERMAXIT:-50}
 TIMEOUT=${TIMEOUT:-115m}
 MOBIUSMAP=${MOBIUSMAP:-0}
+LEFTGEN=${LEFTGEN:-0}
 
 GRIDROOT=${GRIDROOT:-/ccs/home/poare/GridPoare}
 BUILD=$GRIDROOT/build-rocm72
@@ -68,6 +72,12 @@ case $KERNEL in
   *) echo "KERNEL must be shamir or mobius -- stopping"; exit 1 ;;
 esac
 if [ "$MOBIUSMAP" = 1 ]; then MAPOPT="--mobius-map"; TAG=${TAG}J; else MAPOPT=""; fi
+LEFTSUB=${SUBSPACE%.scidac}_left.scidac
+if [ "$LEFTGEN" = 1 ]; then
+  [ "$MOBIUSMAP" = 1 ] && { echo "LEFTGEN and MOBIUSMAP are exclusive -- stopping"; exit 1; }
+  MAPOPT="--left-subspace $LEFTSUB"; TAG=${TAG}L
+  if [ -e $LEFTSUB ]; then echo "loading left basis $LEFTSUB"; else echo "generating left basis, saving to $LEFTSUB"; fi
+fi
 CONFIG=/lustre/orion/phy157/proj-shared/phy157_dwf/paboyle/configs/ckpoint_lat.1000
 BIN=$BUILD/examples/Example_pvdagm_multigrid
 LOGDIR=/ccs/home/poare/lqcd/multigrid/logs/ckpoint_lat.1000                          # params XML and summary (home)
@@ -180,7 +190,7 @@ echo "===== END STEP leftbasis exit $rc =====" >> $LOG
 echo "step leftbasis exit $rc"
 
 # Summary in home: everything the SDCC notebook parses, plus faults.
-grep -h -e "SETUP" -e "PV MAP" -e "DMINUS MAP" -e "BASIS" -e "=====" -e "GALERKIN CERTIFICATE" -e "MrhsPGCR" -e "Couter" \
+grep -h -e "SETUP" -e "PV MAP" -e "DMINUS MAP" -e "LEFT GEN" -e "BASIS" -e "=====" -e "GALERKIN CERTIFICATE" -e "MrhsPGCR" -e "Couter" \
      -e "Converged" -e "did not converge" -e "noise *\[" -e "subspace" $LOG > $SUMMARY
 grep -h -e "Bus error" -e "Memory access fault" -e "NO_TRANSLATION" -e "CANCELLED" -e "WATCHDOG" -e "hipMalloc failed" -e "HSA_STATUS_ERROR" -e "HIP error" \
      -e "Assertion" -e "END STEP" $LOG >> $SUMMARY
