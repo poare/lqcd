@@ -32,6 +32,9 @@
 # only approximate.  The driver warns (no longer stops) for --leftbasis with
 # MobiusC != 0; BASIS left nul_L shows how left-null eta V still is.
 #   KERNEL=mobius sbatch --export=ALL run_pvdagm_mg_leftbasis_frontier.job
+# MOBIUSMAP=1 adds --mobius-map: eta v = PV^{-1} G5R5 D_-^{-1} v with D_- = 1 - c D_W,
+# exact for Mobius (D^dag = J D J^{-1}, J = G5R5 D_-^{-1}); DMINUS lines log the D_- solves.
+#   KERNEL=mobius MOBIUSMAP=1 sbatch --export=ALL run_pvdagm_mg_leftbasis_frontier.job
 #   sbatch run_pvdagm_mg_leftbasis_frontier.job
 #
 # Everything else is the P0 setup of run_pvdagm_multigrid_frontier.job and the
@@ -51,6 +54,7 @@ KERNEL=${KERNEL:-shamir}
 PVTOL=${PVTOL:-1e-6}
 OUTERMAXIT=${OUTERMAXIT:-50}
 TIMEOUT=${TIMEOUT:-115m}
+MOBIUSMAP=${MOBIUSMAP:-0}
 
 GRIDROOT=${GRIDROOT:-/ccs/home/poare/GridPoare}
 BUILD=$GRIDROOT/build-rocm72
@@ -63,6 +67,7 @@ case $KERNEL in
   mobius) B=1.5; C=0.5; SUBSPACE=$SUBDIR/ckpoint_lat.1000_nb60.scidac;             TAG=Mobius ;;
   *) echo "KERNEL must be shamir or mobius -- stopping"; exit 1 ;;
 esac
+if [ "$MOBIUSMAP" = 1 ]; then MAPOPT="--mobius-map"; TAG=${TAG}J; else MAPOPT=""; fi
 CONFIG=/lustre/orion/phy157/proj-shared/phy157_dwf/paboyle/configs/ckpoint_lat.1000
 BIN=$BUILD/examples/Example_pvdagm_multigrid
 LOGDIR=/ccs/home/poare/lqcd/multigrid/logs/ckpoint_lat.1000                          # params XML and summary (home)
@@ -168,14 +173,14 @@ ls -l --time-style=long-iso $BIN >> $LOG
     && scancel ${SLURM_JOB_ID}.0 ) &
 WATCH=$!
 timeout $TIMEOUT srun -N36 -n288 --kill-on-bad-exit=1 ./select_gpu $BIN --mpi ${MPI_GEOM} --grid $vol $OPTS \
-     --pvdagm-params $PARAMS --leftbasis --pv-tol $PVTOL --log Error,Warning,Message,Performance >> $LOG 2>&1
+     --pvdagm-params $PARAMS --leftbasis $MAPOPT --pv-tol $PVTOL --log Error,Warning,Message,Performance >> $LOG 2>&1
 rc=$?
 kill $WATCH 2>/dev/null
 echo "===== END STEP leftbasis exit $rc =====" >> $LOG
 echo "step leftbasis exit $rc"
 
 # Summary in home: everything the SDCC notebook parses, plus faults.
-grep -h -e "SETUP" -e "PV MAP" -e "BASIS" -e "=====" -e "GALERKIN CERTIFICATE" -e "MrhsPGCR" -e "Couter" \
+grep -h -e "SETUP" -e "PV MAP" -e "DMINUS MAP" -e "BASIS" -e "=====" -e "GALERKIN CERTIFICATE" -e "MrhsPGCR" -e "Couter" \
      -e "Converged" -e "did not converge" -e "noise *\[" -e "subspace" $LOG > $SUMMARY
 grep -h -e "Bus error" -e "Memory access fault" -e "NO_TRANSLATION" -e "CANCELLED" -e "WATCHDOG" -e "hipMalloc failed" -e "HSA_STATUS_ERROR" -e "HIP error" \
      -e "Assertion" -e "END STEP" $LOG >> $SUMMARY
