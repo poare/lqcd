@@ -1,0 +1,95 @@
+#!/bin/bash
+
+# pv-inv-spec section 14: topology of ckpoint_lat.4000 (16^3 x 32), to compare with the Krein signs of the
+# below-floor real PV^dag M eigenvalues (Shamir 446304-446307, PVdagM_krein.txt).
+# Prediction (notes/pv-inv-spec.md section 14): the net Krein sign of the real theta below the PV^dag PV floor
+# equals minus the net chirality of the real eigenvalues of D_W below M5. Measured from 446307 (Ls 32):
+# -1 at M5 1.2, -2 at 1.4, 0 at 1.6 (mixed), -3 at 1.8.
+#
+# Two steps, both existing Grid programs (no Grid changes):
+#   1. Wilson flow -> topological charge Q(t)        : HMC/ComputeWilsonFlow     (reads input.xml in its run dir)
+#   2. Wilson spectral flow of H_W(mass) = g5 D_W     : tests/lanczos/Test_wilson_specflow
+#      mass = 0, -0.1, ..., -4.9 (hardcoded step and end). For each mass it prints "mass : h chirality" for the
+#      10 lowest |h| modes (IRL on a Chebyshev-filtered D^dag D, evaluated with g5 D_W). The number of negative h
+#      among them changes by one at each zero crossing, i.e. at each real eigenvalue of D_W, by its chirality.
+#      Our M5 = 1.2..1.8 are mass = -1.2..-1.8.
+#
+# Build first if needed (on SDCC):
+#   module load openmpi
+#   cd /sdcc/u/poare/Grid/build/HMC && make ComputeWilsonFlow
+#   cd /sdcc/u/poare/Grid/build/tests/lanczos && make Test_wilson_specflow
+#
+#   sbatch --export=ALL run_topology_specflow_16x32.job
+
+#SBATCH --job-name=topo_specflow_16x32
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 12:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+cfgdir="${homedir}/PETSc-Grid"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+runDir="${homedir}/lqcd/multigrid/topology/${root}/topo_specflow_${SLURM_JOB_ID}"
+mkdir -p ${logDir} ${runDir}/wflow ${runDir}/specflow
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+# ---- 1. Wilson flow: Q(t) every 0.5 in flow time, to t = 4 ----
+cd ${runDir}/wflow
+cat > input.xml <<EOF
+<?xml version="1.0"?>
+<root>
+  <WilsonFlow>
+    <steps>400</steps>
+    <step_size>0.01</step_size>
+    <meas_interval>50</meas_interval>
+    <maxTau>4.0</maxTau>
+    <meas_interval_density>50</meas_interval_density>
+    <flow_type>Wilson</flow_type>
+    <path>${runDir}/wflow/</path>
+  </WilsonFlow>
+  <Configurations>
+    <conf_path>${cfgdir}</conf_path>
+    <conf_prefix>ckpoint_lat</conf_prefix>
+    <conf_smr_prefix>ckpoint_smr</conf_smr_prefix>
+    <rng_prefix>ckpoint_rng</rng_prefix>
+    <StartConfiguration>4000</StartConfiguration>
+    <EndConfiguration>4000</EndConfiguration>
+    <Skip>1</Skip>
+  </Configurations>
+</root>
+EOF
+$MPIRUN ${homedir}/Grid/build/HMC/ComputeWilsonFlow --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/topo_wflow_${SLURM_JOB_ID}.log
+
+# ---- 2. Wilson spectral flow, mass 0 -> -4.9 ----
+cd ${runDir}/specflow
+ln -sf ${cfgdir}/${root} config
+# Chebyshev(lo, hi, order) is T_{order-1}: keep order odd so the filter is even and positive below lo.
+# hi must exceed lambda_max(D^dag D) <= (8 + mass)^2 at mass 0 = 64.
+cat > LanParams.xml <<EOF
+<?xml version="1.0"?>
+<grid>
+  <LanczosParameters>
+    <mass>0.0</mass>
+    <ChebyLow>0.3</ChebyLow>
+    <ChebyHigh>70.0</ChebyHigh>
+    <ChebyOrder>31</ChebyOrder>
+  </LanczosParameters>
+</grid>
+EOF
+$MPIRUN ${homedir}/Grid/build/tests/lanczos/Test_wilson_specflow --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/topo_specflow_${SLURM_JOB_ID}.log
