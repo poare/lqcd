@@ -93,6 +93,15 @@
 # Control, the same script (the defaults are stage 3):
 #   sbatch --export=ALL,MODE=control,RUNMG=0 run_hmc_multigrid_quenched_frontier.job
 #
+# The split drivers (2026-12-12): DRIVER=a0 or a1 runs Example_hmc_qhmc_a0_update
+# or Example_hmc_qhmc_a1_update instead of Example_hmc_multigrid_quenched_frontier
+# (DRIVER=old, the default).  They do MODE perturbative only, and the binary sets
+# CorrOperator and CorrRecoarsen (a0: old, 0; a1: new, 1).  Both take CORRKICK
+# (noise on the basis before the update); a1 also takes CUTEXTRA (the block SVD
+# cut).  Make.inc is untracked: run ./scripts/filelist in GRIDROOT before make.
+#   sbatch --export=ALL,DRIVER=a1,CUTEXTRA=12,CORRITERS=5,CORRPROJECTENDS=1,MDSTEPS=5 run_hmc_multigrid_quenched_frontier.job
+#   sbatch --export=ALL,DRIVER=a1,CORRKICK=3e-3,CORRITERS=5,CORRPROJECTENDS=1,MDSTEPS=5 run_hmc_multigrid_quenched_frontier.job
+#
 # Derived from run_pvdagm_multigrid_frontier.job (same partition, environment,
 # select_gpu wrapper and --device-mem 32000).  The step-1 version of this script
 # (generate and save the basis, solves, one trajectory) is lqcd e9f2e86.
@@ -119,6 +128,11 @@ BLOCKREPAIRTAU=${BLOCKREPAIRTAU:-0}          # >0: after each MD step's solve, r
 BLOCKREPAIRVECTORS=${BLOCKREPAIRVECTORS:-2}  # fresh vectors; the most directions replaced per block
 BLOCKREPAIRSOURCE=${BLOCKREPAIRSOURCE:-0}    # 0: MG sweeps (1 - M A) f from noise; 1: Krylov inverse iteration f <- A^{-1} f from noise (GCR to 5e-4)
 BLOCKREPAIRROUNDS=${BLOCKREPAIRROUNDS:-3}    # sweeps (source 0) or inverse-iteration rounds (source 1)
+DRIVER=${DRIVER:-old}                    # old: Example_hmc_multigrid_quenched_frontier (every mode); a0, a1: Example_hmc_qhmc_a0_update, _a1_update (MODE perturbative)
+CORRKICK=${CORRKICK:-0}                  # DRIVER a0/a1: noise of this size relative to |v| on every basis vector right before the update (QHMC-KICK); 0: off
+CORRKICKEVERY=${CORRKICKEVERY:-1}        # CORRKICK: kick at the first update of each trajectory and every CORRKICKEVERY-th after it; > the number of updates: once
+CORRKICKSHAPE=${CORRKICKSHAPE:-global}   # CORRKICK: global (uniform noise) or site (shaped to |v(x)|)
+CUTEXTRA=${CUTEXTRA:-0}                  # DRIVER a1: p extra raw vectors and the block SVD cut to the top 60 per block (QHMC-CUT); 60+p must be a multiple of CORRNRHS; 0: off
 CORROPERATOR=${CORROPERATOR:-new}         # new: A(U) on the left of the correction; old: A at the last update
 CORRRECOARSEN=${CORRRECOARSEN:-0}        # 1 (CORROPERATOR new): rebuild the coarse operators at U before the correction's V-cycle
 CORRPRECON=${CORRPRECON:-mg}             # mg: mrhs GCR with the V-cycle; none: plain GCR per vector
@@ -179,7 +193,19 @@ source $GRIDROOT/systems/Frontier/sourceme-rocm7.2.sh
 
 SAVE=/lustre/orion/phy157/proj-shared/phy157_dwf/poare/subspaces/ckpoint_lat.1000_nb60.scidac
 CONFIG=/lustre/orion/phy157/proj-shared/phy157_dwf/paboyle/configs/ckpoint_lat.1000   # ~/ckpoint_lat.1000 links here
-BIN=$BUILD/examples/Example_hmc_multigrid_quenched_frontier
+case $DRIVER in
+  old) BIN=$BUILD/examples/Example_hmc_multigrid_quenched_frontier
+       if [ "$CORRKICK" != 0 ] || [ "$CUTEXTRA" != 0 ]; then echo "CORRKICK and CUTEXTRA need DRIVER a0 or a1 -- stopping"; exit 1; fi ;;
+  a0|a1)
+       BIN=$BUILD/examples/Example_hmc_qhmc_${DRIVER}_update
+       if [ "$MODE" != perturbative ] || [ "$RUNMG" != 1 ] || [ "$CORRPRECON" != mg ] || [ "$NOISEBASIS" != 0 ] || [ "$BLOCKREPAIRTAU" != 0 ]; then
+         echo "DRIVER $DRIVER needs MODE perturbative, RUNMG 1, CORRPRECON mg, NOISEBASIS 0, BLOCKREPAIRTAU 0 -- stopping"; exit 1
+       fi
+       if [ $DRIVER = a0 ]; then CORROPERATOR=old; CORRRECOARSEN=0; else CORROPERATOR=new; CORRRECOARSEN=1; fi   # what the binary does, recorded in the XML
+       if [ $DRIVER = a0 ] && [ "$CUTEXTRA" != 0 ]; then echo "CUTEXTRA needs DRIVER a1 -- stopping"; exit 1; fi
+       if [ $(( (60+CUTEXTRA) % CORRNRHS )) != 0 ]; then echo "60+CUTEXTRA ($((60+CUTEXTRA))) is not a multiple of CORRNRHS ($CORRNRHS) -- stopping"; exit 1; fi ;;
+  *)   echo "unknown DRIVER $DRIVER -- stopping"; exit 1 ;;
+esac
 COMPACT=${COMPACT:-/ccs/home/poare/lqcd/multigrid/python_scripts/qhmc_compact.py}   # writes $LOGDIR/mghmc_compact/<log>_compact.log
 LOGDIR=/ccs/home/poare/lqcd/multigrid/logs/ckpoint_lat.1000                          # params XML and compact log (home)
 FULLLOGDIR=/lustre/orion/phy157/proj-shared/phy157_dwf/poare/logs/ckpoint_lat.1000   # full log, ~0.5 GB per run (Lustre)
@@ -291,6 +317,10 @@ cat << EOF > $PARAMS
     <BlockRepairVectors>$BLOCKREPAIRVECTORS</BlockRepairVectors>
     <BlockRepairSource>$BLOCKREPAIRSOURCE</BlockRepairSource>
     <BlockRepairRounds>$BLOCKREPAIRROUNDS</BlockRepairRounds>
+    <CorrKick>$CORRKICK</CorrKick>
+    <CorrKickEvery>$CORRKICKEVERY</CorrKickEvery>
+    <CorrKickShape>$CORRKICKSHAPE</CorrKickShape>
+    <CutExtra>$CUTEXTRA</CutExtra>
     <MultiGrid>
       <Setup>
         <Block1>$(elems "$BLOCK1")</Block1>
