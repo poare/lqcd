@@ -1,0 +1,60 @@
+#!/bin/bash
+
+# pv-inv-spec: Mobius c-scan of the PV^dag M mirror-symmetry breaking on ckpoint_lat.4000 (16^3 x 32), m 0.1.
+# b - c = 1 is held fixed, so c = 0 is Shamir (b 1, c 0; job 446305) and c = 0.5 is our Mobius (b 1.5, c 0.5; job 446300).
+# This job fills in c between them at one (Ls, M5):
+#   sbatch --export=ALL run_pvdagm_cscan_16x32.job                      (defaults: Ls 16, M5 1.8)
+#   Ls=32 M5=1.4 CLIST="0.05 0.1 0.2" sbatch --export=ALL run_pvdagm_cscan_16x32.job
+# Prediction (notes/pv-inv-spec.md, section 12): the median mirror gap over |theta|, d/|theta|, vanishes at c = 0 and grows
+# like c or c^2 at small c, because the breaking comes from (D_- D_-^dag)^{-1} with D_- = 1 - c D_W.
+# Note b + c = 1 + 2c also changes, which rescales the Mobius kernel (b+c) D_W / (2 + (b-c) D_W); the PV^dag PV floor
+# (b+c)^2 h^2 + pi^2/Ls^2 moves with it.
+# Example_pvinv_vs_pvdagm_spec --noPVinv --noEvecs --residuals, as in run_pvdagm_scan_16x32.job. One srun per c, each about
+# 1-1.6 h at Ls 16 (446300 took 2.7 h for four M5 values). Into ${specDir}/${runname}/M5_<M5>/: PVdagM_evals.txt and
+# PVdagM_krein.txt (theta_RQ, true residual, sigma). No eigenvectors are written.
+
+#SBATCH --job-name=pvdagm_cscan_16x32
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+Ls=${Ls:-16}
+M5=${M5:-1.8}
+CLIST=${CLIST:-"0.025 0.05 0.1 0.2 0.3 0.4"}
+mass=0.1
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+OPT2='  --auto-tune --verbose_add cg_performance '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+Nm=40; Nk=20; maxIter=10000; Nstop=15; rf="EvalNormSmall"
+for c in ${CLIST}; do
+  b=$(awk -v c=${c} 'BEGIN{printf "%.4g", 1.0 + c}')
+  runname="PVdagM_cscan_b${b}_c${c}_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_${SLURM_JOB_ID}"
+  mkdir -p ${specDir}/${runname}
+  echo "c = ${c}, b = ${b} -> ${runname}"
+  $MPIRUN ./Example_pvinv_vs_pvdagm_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} ${rf} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} --b ${b} --c ${c} --noPVinv --noEvecs --residuals ${OPT} ${OPT2} > ${logDir}/${runname}.log
+done
