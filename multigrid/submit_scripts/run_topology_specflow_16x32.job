@@ -74,19 +74,25 @@ cat > input.xml <<EOF
   </Configurations>
 </root>
 EOF
+# Done in 447280: Q_top = 2 (5Li 1.99 at t = 4). Set RUN_WFLOW=1 to repeat.
+if [ "${RUN_WFLOW:-0}" = "1" ]; then
 $MPIRUN ${homedir}/Grid/build/HMC/ComputeWilsonFlow --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/topo_wflow_${SLURM_JOB_ID}.log
+fi
 
 # ---- 2. Wilson spectral flow, mass 0 -> -4.9 ----
 cd ${runDir}/specflow
 ln -sf ${cfgdir}/${root} config
 # Chebyshev(lo, hi, order) is T_{order-1}: keep order odd so the filter is even and positive below lo.
 # hi must exceed lambda_max(D^dag D) <= (8 + mass)^2 at mass 0 = 64.
+# lo must lie above the wanted eigenvalues of D^dag D: the filter amplifies only below lo. In 447280 lo = 0.3
+# had no eigenvalue below it at mass 0 (|h| > 0.55, additive mass shift), so Lanczos never converged.
+# lo = 1.5 takes in |h| < 1.22.
 cat > LanParams.xml <<EOF
 <?xml version="1.0"?>
 <grid>
   <LanczosParameters>
     <mass>0.0</mass>
-    <ChebyLow>0.3</ChebyLow>
+    <ChebyLow>1.5</ChebyLow>
     <ChebyHigh>70.0</ChebyHigh>
     <ChebyOrder>31</ChebyOrder>
   </LanczosParameters>
