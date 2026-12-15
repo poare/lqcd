@@ -124,6 +124,7 @@ DIAGCOARSEEIG=${DIAGCOARSEEIG:-0}        # >0: that many eigenvalues of the coar
 DIAGCOARSEEIGRESTARTS=${DIAGCOARSEEIGRESTARTS:-40}   # DiagCoarseEig: most Krylov-Schur restarts
 DIAGCOARSEEIGTOL=${DIAGCOARSEEIGTOL:-1e-6}           # DiagCoarseEig: Ritz tolerance relative to the largest eigenvalue
 DIAGCOARSEEIGHARMONIC=${DIAGCOARSEEIGHARMONIC:-0}    # DiagCoarseEig: 1 harmonic Ritz values, shift 0, smallest |lambda|
+DIAGCOARSEEIGINVERSE=${DIAGCOARSEEIGINVERSE:-0}      # DiagCoarseEig: >0 fine inverse-iteration steps from P u of the two lowest coarse eigenvectors (QHMC-COARSE-EIG-INV)
 BLOCKREPAIRTAU=${BLOCKREPAIRTAU:-0}          # >0: after each MD step's solve, replace block directions with normalized block-Gram eigenvalue below this by fresh content (QHMC-REPAIR); 0: off
 BLOCKREPAIRVECTORS=${BLOCKREPAIRVECTORS:-2}  # fresh vectors; the most directions replaced per block
 BLOCKREPAIRSOURCE=${BLOCKREPAIRSOURCE:-0}    # 0: MG sweeps (1 - M A) f from noise; 1: Krylov inverse iteration f <- A^{-1} f from noise (GCR to 5e-4)
@@ -313,6 +314,7 @@ cat << EOF > $PARAMS
     <DiagCoarseEigRestarts>$DIAGCOARSEEIGRESTARTS</DiagCoarseEigRestarts>
     <DiagCoarseEigTol>$DIAGCOARSEEIGTOL</DiagCoarseEigTol>
     <DiagCoarseEigHarmonic>$DIAGCOARSEEIGHARMONIC</DiagCoarseEigHarmonic>
+    <DiagCoarseEigInverse>$DIAGCOARSEEIGINVERSE</DiagCoarseEigInverse>
     <BlockRepairTau>$BLOCKREPAIRTAU</BlockRepairTau>
     <BlockRepairVectors>$BLOCKREPAIRVECTORS</BlockRepairVectors>
     <BlockRepairSource>$BLOCKREPAIRSOURCE</BlockRepairSource>
