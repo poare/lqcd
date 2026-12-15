@@ -9,8 +9,8 @@
 # Two steps, both existing Grid programs (no Grid changes):
 #   1. Wilson flow -> topological charge Q(t)        : HMC/ComputeWilsonFlow     (reads input.xml in its run dir)
 #   2. Wilson spectral flow of H_W(mass) = g5 D_W     : tests/lanczos/Test_wilson_specflow
-#      mass = 0, -0.1, ..., -4.9 (hardcoded step and end). For each mass it prints "mass : h chirality" for the
-#      10 lowest |h| modes (IRL on a Chebyshev-filtered D^dag D, evaluated with g5 D_W). The number of negative h
+#      mass = MASS_START, MASS_START + MASS_STEP, ..., MASS_END (default 0 to -4.9 by -0.1). For each mass it prints "mass : h chirality" for the
+#      NSTOP lowest |h| modes (IRL on a Chebyshev-filtered D^dag D, evaluated with g5 D_W). The number of negative h
 #      among them changes by one at each zero crossing, i.e. at each real eigenvalue of D_W, by its chirality.
 #      Our M5 = 1.2..1.8 are mass = -1.2..-1.8.
 #
@@ -79,7 +79,7 @@ if [ "${RUN_WFLOW:-0}" = "1" ]; then
 $MPIRUN ${homedir}/Grid/build/HMC/ComputeWilsonFlow --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/topo_wflow_${SLURM_JOB_ID}.log
 fi
 
-# ---- 2. Wilson spectral flow, mass 0 -> -4.9 ----
+# ---- 2. Wilson spectral flow, mass MASS_START -> MASS_END ----
 cd ${runDir}/specflow
 ln -sf ${cfgdir}/${root} config
 # Chebyshev(lo, hi, order) is T_{order-1}: keep order odd so the filter is even and positive below lo.
@@ -87,14 +87,28 @@ ln -sf ${cfgdir}/${root} config
 # lo must lie above the wanted eigenvalues of D^dag D: the filter amplifies only below lo. In 447280 lo = 0.3
 # had no eigenvalue below it at mass 0 (|h| > 0.55, additive mass shift), so Lanczos never converged.
 # lo = 1.5 takes in |h| < 1.22.
+# Scan range (Grid 'Test_wilson_specflow' with MassStep/MassEnd/Nstop): defaults reproduce 447680
+# (0 -> -4.9 in steps of -0.1, 10 modes, lo 1.5). 447680 showed a dense near-zero band of H_W from mass -0.9
+# down (spacing ~0.008 at -1.2..-1.8, chirality <= 0.2), so crossings need steps of ~0.02, e.g.
+#   sbatch --export=ALL,MASS_START=-0.80,MASS_END=-1.34,MASS_STEP=-0.02,NSTOP=20,CHEBY_LOW=0.1 run_topology_specflow_16x32.job
+#   sbatch --export=ALL,MASS_START=-1.36,MASS_END=-1.90,MASS_STEP=-0.02,NSTOP=20,CHEBY_LOW=0.1 run_topology_specflow_16x32.job
+# At those masses all wanted |h| < 0.2, so lo = 0.1 (|h| < 0.32) still covers them and filters harder than 1.5.
+MASS_START=${MASS_START:-0.0}
+MASS_END=${MASS_END:--4.9}
+MASS_STEP=${MASS_STEP:--0.1}
+NSTOP=${NSTOP:-10}
+CHEBY_LOW=${CHEBY_LOW:-1.5}
 cat > LanParams.xml <<EOF
 <?xml version="1.0"?>
 <grid>
   <LanczosParameters>
-    <mass>0.0</mass>
-    <ChebyLow>1.5</ChebyLow>
+    <mass>${MASS_START}</mass>
+    <ChebyLow>${CHEBY_LOW}</ChebyLow>
     <ChebyHigh>70.0</ChebyHigh>
     <ChebyOrder>31</ChebyOrder>
+    <MassStep>${MASS_STEP}</MassStep>
+    <MassEnd>${MASS_END}</MassEnd>
+    <Nstop>${NSTOP}</Nstop>
   </LanczosParameters>
 </grid>
 EOF
