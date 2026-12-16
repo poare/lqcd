@@ -1,0 +1,75 @@
+#!/bin/bash
+
+# pv-inv-spec section 14.6: spectral flow of the 4D Hermitian secular operator H_S(theta) = g5 S(theta) of Shamir
+# PV^dag M on ckpoint_lat.4000 (16^3 x 32), m 0.1, Ls 32, with
+#   S(theta) = 1 + (m-1) K^dag (PV^dag PV - theta)^{-1} PV^dag J,   theta = frac * mu_min,
+# mu_min the lowest PV^dag PV eigenvalue. Grid 'examples/Example_pvdagm_hs_flow': for each theta, the NSTOP lowest |h|
+# of H_S with their slopes dh/dtheta (HSFLOW lines), plus the checks WALLFIT (once) and HERM (per theta).
+# Prediction (notes 14.6, toy-checked): an eigenvalue of H_S crosses zero at each real theta of PV^dag M below the
+# floor, and the change in the number of negative h since theta = 0 is the net Krein sign of the theta crossed.
+# Real theta below the floor and their Krein signs from 446307 (Ls 32), with frac = theta/mu_min:
+#   M5 1.8, mu_min 0.0100508 (444812): 0.007810 (-, frac 0.777), 0.009331 (-, 0.928), 0.009872 (-, 0.982);
+#                                     the first (+) at 0.010118 is above the floor. Count -3.
+#   M5 1.4, mu_min 0.0096720 (444811): 0.008763 (-, 0.906), 0.008944 (-, 0.925), 0.009385 (+, 0.970), 0.009458 (+, 0.978).
+#                                     Count -2 for a cut at frac 0.93-0.97, 0 just below the floor.
+# M5 1.2 and 1.6 have no Ls 32 floor measurement yet.
+#
+# theta grid: one srun per entry of FRAC_RANGES, each "start:end:step" in units of mu_min (end inclusive, < 1).
+# Default: coarse 0 -> 0.70 by 0.10, then 0.75 -> 0.99 by 0.01 through the crossings.
+# Cost is unknown: each H_S application is one CG solve on PV^dag PV - theta, which gets harder as frac -> 1.
+#
+# Build first (on SDCC); the new example needs the examples file list regenerated:
+#   module load openmpi
+#   cd /sdcc/u/poare/Grid && ./scripts/filelist
+#   cd /sdcc/u/poare/Grid/build/examples && make Example_pvdagm_hs_flow
+#
+#   sbatch --export=ALL run_pvdagm_hs_flow_16x32.job                                   (M5 1.8)
+#   sbatch --export=ALL,M5=1.4,MU_MIN=0.0096720 run_pvdagm_hs_flow_16x32.job
+
+#SBATCH --job-name=pvdagm_hs_flow_16x32
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+Ls=${Ls:-32}
+M5=${M5:-1.8}
+MU_MIN=${MU_MIN:-0.0100508}
+FRAC_RANGES=${FRAC_RANGES:-"0:0.70:0.10 0.75:0.99:0.01"}
+NSTOP=${NSTOP:-10}
+mass=0.1
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+ipass=0
+for range in ${FRAC_RANGES}; do
+  IFS=: read fstart fend fstep <<< "${range}"
+  runname="HSflow_Shamir_Ls${Ls}_M5${M5}_m${mass}_pass${ipass}_${SLURM_JOB_ID}"
+  echo "pass ${ipass}: frac ${fstart} -> ${fend} by ${fstep}, mu_min ${MU_MIN} -> ${runname}"
+  $MPIRUN ./Example_pvdagm_hs_flow ${inFile} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} \
+    --mu-min ${MU_MIN} --frac-start ${fstart} --frac-end ${fend} --frac-step ${fstep} --Nstop ${NSTOP} \
+    ${OPT} > ${logDir}/${runname}.log
+  ipass=$((ipass+1))
+done
