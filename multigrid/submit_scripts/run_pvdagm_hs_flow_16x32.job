@@ -43,6 +43,7 @@ M5=${M5:-1.8}
 MU_MIN=${MU_MIN:-0.0100508}
 FRAC_RANGES=${FRAC_RANGES:-"0:0.70:0.10 0.75:0.99:0.01"}
 NSTOP=${NSTOP:-10}
+EXTRA=${EXTRA:-""}   # extra driver flags, e.g. "--cg-tol 1e-8 --Nm 40"
 mass=0.1
 
 root="ckpoint_lat.4000"
@@ -67,9 +68,9 @@ ipass=0
 for range in ${FRAC_RANGES}; do
   IFS=: read fstart fend fstep <<< "${range}"
   runname="HSflow_Shamir_Ls${Ls}_M5${M5}_m${mass}_pass${ipass}_${SLURM_JOB_ID}"
-  echo "pass ${ipass}: frac ${fstart} -> ${fend} by ${fstep}, mu_min ${MU_MIN} -> ${runname}"
+  echo "pass ${ipass}: frac ${fstart} -> ${fend} by ${fstep}, mu_min ${MU_MIN}, extra '${EXTRA}' -> ${runname}"
   $MPIRUN ./Example_pvdagm_hs_flow ${inFile} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} \
     --mu-min ${MU_MIN} --frac-start ${fstart} --frac-end ${fend} --frac-step ${fstep} --Nstop ${NSTOP} \
-    ${OPT} > ${logDir}/${runname}.log
+    ${EXTRA} ${OPT} > ${logDir}/${runname}.log
   ipass=$((ipass+1))
 done
