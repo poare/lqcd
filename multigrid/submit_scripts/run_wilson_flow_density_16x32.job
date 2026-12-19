@@ -1,0 +1,60 @@
+#!/bin/bash
+
+# Krein index-density test, step 1 (hub: projects/krein/notes/krein-topology/04-index-densities.md, section 4.4).
+# Wilson flow of ckpoint_lat.4000 (16^3 x 32) with Grid 'examples/Example_wilson_flow_density'. At each flow time in
+# SAVE_TIMES it writes the 5Li and 1x1 topological charge densities (SciDAC LatticeComplexD, ~2 MB each) and the flowed
+# gauge field (NERSC, ~75 MB each); it logs plaquette, clover Q and 5Li Q every 0.1 in flow time ("FLOW" lines) and the
+# density sums and L1 norms at each save ("SAVE" lines).
+# Same flow as 447280 (Wilson action, eps 0.01, t to 4), which gave Q_5Li = 1.99 at t = 4.
+# Decides whether the configuration has isolated charge lumps; the saved flowed fields then go to harmonic Krylov-Schur
+# for the real modes of D_W in the window (step 2).
+#
+# Output:
+#   densities      ${homedir}/lqcd/multigrid/topology/ckpoint_lat.4000/wflow_density_<jobid>/q{5Li,1x1}_t<t>.scidac
+#   flowed fields  /hpcgpfs01/work/lqcd/staging/RBC/ckpoint_lat.4000/flowed/wilson_eps0p01_<jobid>/U_flow_t<t>
+#   log            ${homedir}/lqcd/multigrid/logs/ckpoint_lat.4000/wflow_density_<jobid>.log
+#
+# Build first (on SDCC); the new example needs the example makefiles regenerated:
+#   module load openmpi
+#   cd /sdcc/u/poare/Grid && ./scripts/filelist && automake --foreign examples/Makefile
+#   cd /sdcc/u/poare/Grid/build && ./config.status examples/Makefile
+#   cd /sdcc/u/poare/Grid/build/examples && make Example_wilson_flow_density
+#
+#   sbatch --export=ALL run_wilson_flow_density_16x32.job
+
+#SBATCH --job-name=wflow_density_16x32
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 02:00:00
+
+nodes=1
+nproc=1
+MPIRUN='srun -N1 -n'${nproc}
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+cfg="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+densDir="${homedir}/lqcd/multigrid/topology/${root}/wflow_density_${SLURM_JOB_ID}"
+cfgDir="/hpcgpfs01/work/lqcd/staging/RBC/${root}/flowed/wilson_eps0p01_${SLURM_JOB_ID}"
+mkdir -p ${logDir} ${densDir} ${cfgDir}
+
+EPS=${EPS:-0.01}
+TMAX=${TMAX:-4.0}
+SAVE_TIMES=${SAVE_TIMES:-0,0.1,0.25,0.5,1,2,3,4}
+
+mpigrid=1.1.1.1
+vol=16.16.16.32
+OPT='  --shm-mpi 0 --shm 16384 --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+cd ${densDir}
+$MPIRUN ${homedir}/Grid/build/examples/Example_wilson_flow_density ${cfg} ${densDir} ${cfgDir} ${EPS} ${TMAX} ${SAVE_TIMES} \
+    --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/wflow_density_${SLURM_JOB_ID}.log 2>&1
