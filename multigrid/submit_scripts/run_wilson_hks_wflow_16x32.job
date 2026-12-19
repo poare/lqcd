@@ -1,0 +1,66 @@
+#!/bin/bash
+
+# Krein index-density test, step 2 (hub: projects/krein/notes/krein-topology/09-ckpoint4000-flow.md section 9.3).
+# Harmonic Krylov-Schur for the eigenvalues of D_W(0) nearest each shift, on the Wilson-flowed 16^3 x 32
+# ckpoint_lat.4000 fields written by job 451166 (flow times t = 1 and 2). Wanted: every real mode of D_W in the
+# window (0, 1.8), with its chirality (Krein signature) and full spinor, to compare C, Q_K and the flowed q_5Li
+# site by site. After flow the window real modes should sit near the physical branch (lambda near 0); the shifts
+# 0.9 and 1.6 check that nothing sits higher.
+#
+# Output, per flow time and shift:
+#   evecs   /hpcgpfs01/work/lqcd/staging/RBC/ckpoint_lat.4000/ks_evecs/HKS_wflow_t<t>_Nm<Nm>_Nk<Nk>_Niter<maxIter>_m0p0_<jobid>/shift_<s>/
+#           evals.txt (i (re,im) ritzEstimate chi) and evec<i> (SciDAC, ~25 MB each; Nk per shift)
+#   log     ${homedir}/lqcd/multigrid/logs/ckpoint_lat.4000/HKS_wflow_t<t>_<jobid>.log  ("MODE shift i re im ritz chi" lines)
+#
+# Build first (on SDCC); the new example needs the example makefiles regenerated:
+#   module load openmpi
+#   cd /sdcc/u/poare/Grid && ./scripts/filelist && automake --foreign examples/Makefile
+#   cd /sdcc/u/poare/Grid/build && ./config.status examples/Makefile
+#   cd /sdcc/u/poare/Grid/build/examples && make Example_wilson_hks_evecs
+#
+#   sbatch --export=ALL run_wilson_hks_wflow_16x32.job
+
+#SBATCH --job-name=hks_wflow_16x32
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+staging=/hpcgpfs01/work/lqcd/staging/RBC
+flowDir="${staging}/${root}/flowed/wilson_eps0p01_451166"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+mkdir -p ${logDir}
+
+MASS=${MASS:-0.0}
+Nm=${Nm:-64}
+Nk=${Nk:-32}
+Nstop=${Nstop:-24}
+maxIter=${maxIter:-10000}
+SHIFTS=${SHIFTS:-0.0,0.9,1.6}
+TIMES=${TIMES:-"1.00 2.00"}
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+OPT='  --shm-mpi 0 --shm 16384 --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+cd ${homedir}/Grid/build/examples
+for t in ${TIMES}; do
+    tag=${t/./p}
+    outDir="${staging}/${root}/ks_evecs/HKS_wflow_t${tag}_Nm${Nm}_Nk${Nk}_Niter${maxIter}_m0p0_${SLURM_JOB_ID}"
+    mkdir -p ${outDir}
+    $MPIRUN ./Example_wilson_hks_evecs ${flowDir}/U_flow_t${t} ${outDir} ${MASS} ${Nm} ${Nk} ${Nstop} ${maxIter} ${SHIFTS} \
+        --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/HKS_wflow_t${tag}_${SLURM_JOB_ID}.log 2>&1
+done
