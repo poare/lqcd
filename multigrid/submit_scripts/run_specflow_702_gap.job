@@ -1,0 +1,82 @@
+#!/bin/bash
+
+# Krein artifact study (hub: projects/krein/notes/krein-topology/13-topological-artifacts.md, sections 13.6 and 13.8 item 0):
+# Wilson spectral flow of H_W(mass) = g5 (D_W + mass) on trajectory 702 frames in the gap between events 1 and 2,
+# to map the defect's flow line mu_d(lambda, tau) (lambda = -mass) and the region where it is negative at fine MD
+# resolution. The existing flow files (Chulwoo, wilson_specflow/702) are 0.1 MD apart there.
+#
+# Existing program, no Grid changes: tests/lanczos/Test_wilson_specflow (Grid 13b70745 or later, MassStep/MassEnd/Nstop
+# from LanParams.xml). It reads ./config and prints "mass : h chirality_re chirality_im" for the NSTOP lowest |h| at
+# each mass. Convert locally with $LQCD/krein/python_scripts/kt_specflowlog.py.
+#
+# Frames: U_smr_<MD> from /hpcgpfs01/work/lqcd/staging/RBC/32Ifine-rho0.124-tau4/702/, every 0.025 MD over 3.525-3.875
+# (15 frames; 3.45, 3.475, 3.5 and 3.9 onward already have flow files). Masses -0.80 to -2.40 in steps of -0.04
+# (lambda 0.80-2.40, 41 masses). Cost estimate from 448435 (72 s per mass on 16^3x32, 8 nodes): about 290 s per
+# mass on 32^4, so about 3.3 h per frame. Submit in three parts:
+#   sbatch --export=ALL,FRAMES="3.525000 3.550000 3.575000 3.600000 3.625000" run_specflow_702_gap.job
+#   sbatch --export=ALL,FRAMES="3.650000 3.675000 3.700000 3.725000 3.750000" run_specflow_702_gap.job
+#   sbatch --export=ALL,FRAMES="3.775000 3.800000 3.825000 3.850000 3.875000" run_specflow_702_gap.job
+#
+# Build first if needed (on SDCC):
+#   module load openmpi
+#   cd /sdcc/u/poare/Grid/build/tests/lanczos && make Test_wilson_specflow
+
+#SBATCH --job-name=specflow_702_gap
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+homedir=/sdcc/u/poare
+cfgdir=/hpcgpfs01/work/lqcd/staging/RBC/32Ifine-rho0.124-tau4/702
+logDir="${homedir}/lqcd/multigrid/logs/702"
+outDir="${homedir}/lqcd/multigrid/topology/702/specflow_gap_${SLURM_JOB_ID}"
+mkdir -p ${logDir} ${outDir}
+
+mpigrid=2.2.2.1
+vol=32.32.32.32
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+FRAMES=${FRAMES:-"3.525000 3.550000 3.575000 3.600000 3.625000"}
+MASS_START=${MASS_START:--0.80}
+MASS_END=${MASS_END:--2.40}
+MASS_STEP=${MASS_STEP:--0.04}
+NSTOP=${NSTOP:-10}
+# Chebyshev(lo, hi, order): amplifies eigenvalues of D^dag D below lo, i.e. |h| < sqrt(lo). The defect line has
+# |h| < 0.07 in the gap; lo = 0.1 covers |h| < 0.32, as in 448183/448435. hi must exceed lambda_max(D^dag D):
+# D_W's spectrum lies near Re z in [0, 8], so for mass in [-2.4, -0.8] |D_W + mass| <= about 7.2, i.e. 52 < 70.
+CHEBY_LOW=${CHEBY_LOW:-0.1}
+
+for md in ${FRAMES}; do
+  run=${outDir}/U_smr_${md}
+  mkdir -p ${run}
+  cd ${run}
+  ln -sf ${cfgdir}/U_smr_${md} config
+  cat > LanParams.xml <<EOF
+<?xml version="1.0"?>
+<grid>
+  <LanczosParameters>
+    <mass>${MASS_START}</mass>
+    <ChebyLow>${CHEBY_LOW}</ChebyLow>
+    <ChebyHigh>70.0</ChebyHigh>
+    <ChebyOrder>31</ChebyOrder>
+    <MassStep>${MASS_STEP}</MassStep>
+    <MassEnd>${MASS_END}</MassEnd>
+    <Nstop>${NSTOP}</Nstop>
+  </LanczosParameters>
+</grid>
+EOF
+  $MPIRUN ${homedir}/Grid/build/tests/lanczos/Test_wilson_specflow --mpi ${mpigrid} --grid ${vol} ${OPT} \
+    > ${logDir}/specflow_U_smr_${md}_${SLURM_JOB_ID}.log
+done
