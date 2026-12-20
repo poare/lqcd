@@ -1,0 +1,68 @@
+#!/bin/bash
+
+# Krein index-density test on planted instantons (hub: projects/krein/notes/krein-topology/10-planted-instantons.md).
+# Three 16^3 x 32 fields built by $LQCD/krein/python_scripts/kt_instanton.py (BPST lumps, singular gauge, product
+# ansatz), uploaded to ${staging}/planted/:
+#   planted_II_r2p5_r3p5.nersc   two instantons, rho 2.5 at (8.5,8.5,8.5,8.5) and rho 3.5 at (8.5,8.5,8.5,24.5), Q = +2
+#   planted_IA_r3_r3.nersc       instanton and anti-instanton, rho 3, same two centers, Q = 0
+#   planted_I_r3.nersc           one instanton, rho 3 at (8.5,8.5,8.5,16.5), Q = +1
+# (coordinates (x,y,z,t); Q signs as computed in python, Grid's own sign is in the FLOW lines of each log.)
+# For each: (1) a short Wilson flow (Example_wilson_flow_density, eps 0.01 to t = 0.5) to smooth the construction
+# artifacts, saving densities and the field at t = 0, 0.25, 0.5; (2) harmonic Krylov-Schur on D_W(0) at t = 0.25
+# (Example_wilson_hks_evecs), shifts 0.0 and 0.9, for the window real modes and their chiralities.
+#
+# Output per configuration <cfg>:
+#   densities   ${homedir}/lqcd/multigrid/topology/planted/<cfg>/wflow_density_<jobid>/
+#   flowed      ${staging}/planted/flowed/<cfg>_<jobid>/U_flow_t<t>
+#   evecs       ${staging}/planted/ks_evecs/<cfg>_HKS_t0p25_Nm<Nm>_Nk<Nk>_m0p0_<jobid>/shift_<s>/
+#   logs        ${homedir}/lqcd/multigrid/logs/planted/<cfg>_{wflow,HKS}_<jobid>.log
+#
+# Needs Example_wilson_flow_density and Example_wilson_hks_evecs built in ${homedir}/Grid/build/examples.
+#   sbatch --export=ALL run_planted_instantons_16x32.job
+
+#SBATCH --job-name=planted_16x32
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nodes=8
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+homedir=/sdcc/u/poare
+staging=/hpcgpfs01/work/lqcd/staging/RBC
+logDir="${homedir}/lqcd/multigrid/logs/planted"
+mkdir -p ${logDir}
+
+CFGS=${CFGS:-"planted_II_r2p5_r3p5 planted_IA_r3_r3 planted_I_r3"}
+Nm=${Nm:-64}
+Nk=${Nk:-32}
+Nstop=${Nstop:-16}
+maxIter=${maxIter:-10000}
+SHIFTS=${SHIFTS:-0.0,0.9}
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+OPT='  --shm-mpi 0 --shm 16384 --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+cd ${homedir}/Grid/build/examples
+for cfg in ${CFGS}; do
+    densDir="${homedir}/lqcd/multigrid/topology/planted/${cfg}/wflow_density_${SLURM_JOB_ID}"
+    cfgDir="${staging}/planted/flowed/${cfg}_${SLURM_JOB_ID}"
+    evDir="${staging}/planted/ks_evecs/${cfg}_HKS_t0p25_Nm${Nm}_Nk${Nk}_m0p0_${SLURM_JOB_ID}"
+    mkdir -p ${densDir} ${cfgDir} ${evDir}
+
+    $MPIRUN ./Example_wilson_flow_density ${staging}/planted/${cfg}.nersc ${densDir} ${cfgDir} 0.01 0.5 0,0.25,0.5 \
+        --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/${cfg}_wflow_${SLURM_JOB_ID}.log 2>&1
+
+    $MPIRUN ./Example_wilson_hks_evecs ${cfgDir}/U_flow_t0.25 ${evDir} 0.0 ${Nm} ${Nk} ${Nstop} ${maxIter} ${SHIFTS} \
+        --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/${cfg}_HKS_${SLURM_JOB_ID}.log 2>&1
+done
