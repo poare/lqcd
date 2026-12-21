@@ -1,0 +1,59 @@
+#!/bin/bash
+
+# pv-inv-spec physical-mode identification on ckpoint_EODWF_lat.125 (8^4), one job per (kernel, Ls), 1 node each:
+#   sbatch --export=ALL,KERN=Mobius,Ls=16 run_pvinv_evecdiag_8.job
+#   sbatch --export=ALL,KERN=Shamir,Ls=16 run_pvinv_evecdiag_8.job
+# Step 1: Example_pvinv_vs_pvdagm_spec, PV^dag M and PV^-1 M spectra at each M5 in M5_LIST, eigenvectors saved to staging
+#         (the earlier 8^4 eigenvectors were deleted for quota), true residuals in the job.
+# Step 2: Example_pvdagm_evec_diag on those eigenvectors, one call per M5: overlaps O_ij = |<v_i, w_j>| between PV^-1 M (v)
+#         and PV^dag M (w) eigenvectors, wall weight (bulk) and q of each, and rho = <v, PV^dag M v> for the PV^-1 M modes.
+#         No PV solves. Text output goes into the M5_<M5> subdirectories of the step 1 run directory.
+
+#SBATCH --job-name=pvinv_evecdiag_8
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+MPIRUN='srun -N1 -n1'
+
+KERN=${KERN:-Mobius}              # Mobius (b 1.5, c 0.5) or Shamir (b 1, c 0)
+Ls=${Ls:-16}
+mass=0.1
+M5_LIST=${M5_LIST:-1.4,1.8}
+if [ "${KERN}" = "Shamir" ]; then b=1.0; c=0.0; else b=1.5; c=0.5; fi
+
+root="ckpoint_EODWF_lat.125"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/ckpoint_EODWF_lat.125"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+stgDir="/hpcgpfs01/work/lqcd/staging/${root}/ks_evecs"
+mkdir -p ${logDir} ${stgDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=1.1.1.1
+vol=8.8.8.8
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+OPT2='  --auto-tune --verbose_add cg_performance '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+# Step 1: PV^dag M and PV^-1 M, eigenvectors to staging
+Nm=40; Nk=20; maxIter=10000; Nstop=15; rf="EvalNormSmall"
+runname="PVinv_vs_PVdagM_${KERN}_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_evecdiag_${SLURM_JOB_ID}"
+mkdir -p ${specDir}/${runname}
+$MPIRUN ./Example_pvinv_vs_pvdagm_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} ${rf} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5_LIST} --b ${b} --c ${c} --evecDir ${stgDir}/${runname} --residuals ${OPT} ${OPT2} > ${logDir}/${runname}.log
+
+# Step 2: eigenvector diagnostics, one call per M5
+for M5 in ${M5_LIST//,/ }; do
+  sub="M5_$(printf '%.2f' ${M5})"
+  $MPIRUN ./Example_pvdagm_evec_diag ${Nk} ${inFile} ${specDir}/${runname}/${sub} --evecDir ${stgDir}/${runname}/${sub} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} --b ${b} --c ${c} ${OPT} > ${logDir}/${runname/PVinv_vs_PVdagM/EvecDiag}_${sub}.log
+done
