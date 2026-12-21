@@ -1,0 +1,101 @@
+#!/bin/bash
+
+# Defect test for the QHMC coarse-operator crossing (hub: projects/multigrid, 2026-12-21): are the two block
+# clusters where the lowest coarse eigenvector of the A_1 runs localizes sitting on localized near-zero modes
+# of H_W(M5) = g5 (D_W - M5), M5 1.8, on the starting field ckpoint_lat.1000? Cluster 1: fine x 38-39,
+# y 20-23, z 0-2, t 84-86; cluster 2: x 26-29, y 0-3, z 39-41, t 48-50 (blocks 2x2x3x3).
+#
+# Program: tests/lanczos/Test_wilson_specflow (Chebyshev-filtered Lanczos on D_W^dag D_W, H_W as tester), with
+# SaveDensity: it prints "mass : h chirality_re chirality_im" for the NSTOP lowest |h| at each mass, a line
+# "LOC mass i h chi pr" (pr: participation ratio over sites) for the first SAVEDENSITY of them, and writes their
+# densities dens_<mass>_<i> and chirality densities chi_<mass>_<i> (GRID_D_Complex SciDAC, about 170 MB each)
+# into the run directory. Grid's mass is D_W + mass, so mass -1.8 is H_W(M5 = 1.8).
+#
+# Submit (batch, 2 h):
+#   sbatch run_specflow_48I_frontier.job
+# Build first:
+#   source /ccs/home/poare/GridPoare/systems/Frontier/sourceme-rocm7.2.sh
+#   cd /ccs/home/poare/GridPoare/build-rocm72/tests/lanczos && make Test_wilson_specflow
+
+#SBATCH --job-name=specflow-48I
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=8
+#SBATCH --cpus-per-task=7
+#SBATCH --gpus-per-node=8
+#SBATCH -p batch
+#SBATCH --time=2:00:00
+#SBATCH --account=phy157_dwf
+#SBATCH --gpu-bind=none
+#SBATCH --exclusive
+#SBATCH --mem=0
+#SBATCH -S 0
+
+GRIDROOT=${GRIDROOT:-/ccs/home/poare/GridPoare}
+BUILD=$GRIDROOT/build-rocm72
+source $GRIDROOT/systems/Frontier/sourceme-rocm7.2.sh
+
+BIN=$BUILD/tests/lanczos/Test_wilson_specflow
+CONFIG=/lustre/orion/phy157/proj-shared/phy157_dwf/paboyle/configs/ckpoint_lat.1000
+LOGDIR=/ccs/home/poare/lqcd/multigrid/logs/ckpoint_lat.1000/specflow                          # log (home, small)
+OUTDIR=/lustre/orion/phy157/proj-shared/phy157_dwf/poare/topology/ckpoint_lat.1000/specflow_${SLURM_JOB_ID}   # densities (Lustre)
+
+for f in $CONFIG $BIN; do
+  [ -r $f ] || { echo "NOT READABLE: $f -- stopping"; exit 1; }
+done
+mkdir -p $LOGDIR $OUTDIR
+LOG=$LOGDIR/specflow_${SLURM_JOB_ID}.log
+( cd $GRIDROOT && echo "Grid $(git rev-parse HEAD) $(git status --short | wc -l) modified" ) > $LOG
+
+MASS_START=${MASS_START:--1.70}
+MASS_END=${MASS_END:--1.90}
+MASS_STEP=${MASS_STEP:--0.10}
+NSTOP=${NSTOP:-10}
+SAVEDENSITY=${SAVEDENSITY:-4}
+# Chebyshev(lo, hi, order) as in the 702 runs: amplifies |h| < sqrt(lo) = 0.32; hi above lambda_max(D^dag D),
+# |D_W - 1.8| <= about 6.2 here, so 38 < 70.
+CHEBY_LOW=${CHEBY_LOW:-0.1}
+
+cd $OUTDIR
+ln -sf $CONFIG config
+cat > LanParams.xml <<EOF
+<?xml version="1.0"?>
+<grid>
+  <LanczosParameters>
+    <mass>${MASS_START}</mass>
+    <ChebyLow>${CHEBY_LOW}</ChebyLow>
+    <ChebyHigh>70.0</ChebyHigh>
+    <ChebyOrder>31</ChebyOrder>
+    <MassStep>${MASS_STEP}</MassStep>
+    <MassEnd>${MASS_END}</MassEnd>
+    <Nstop>${NSTOP}</Nstop>
+    <SaveDensity>${SAVEDENSITY}</SaveDensity>
+  </LanczosParameters>
+</grid>
+EOF
+
+# Never strip this wrapper: distinct-GCD binding, NUMA locality, SDMA peer copies.
+cat << EOF > select_gpu
+#!/bin/bash
+export GPU_MAP=(0 1 2 3 7 6 5 4)
+export NUMA_MAP=(3 3 1 1 2 2 0 0)
+export GPU=\${GPU_MAP[\$SLURM_LOCALID]}
+export NUMA=\${NUMA_MAP[\$SLURM_LOCALID]}
+export HIP_VISIBLE_DEVICES=\$GPU
+unset ROCR_VISIBLE_DEVICES
+if [ \$SLURM_PROCID = "0" ]; then echo \$*; fi
+exec numactl -m \$NUMA -N \$NUMA \$*
+EOF
+chmod +x ./select_gpu
+
+export OMP_NUM_THREADS=7
+ulimit -c 0
+export FI_MR_CACHE_MONITOR=kdreg2
+export FI_HMEM_ROCR_USE_DMABUF=0
+export MPICH_GPU_SUPPORT_ENABLED=1
+export MPICH_SMP_SINGLE_COPY_MODE=CMA
+export MPICH_OFI_NIC_POLICY=GPU
+module load libfabric
+
+OPTS="--accelerator-threads 8 --shm 4096 --shm-mpi 0 --device-mem 32000 --comms-overlap"
+srun -N8 -n64 --kill-on-bad-exit=1 ./select_gpu $BIN --mpi 2.2.4.4 --grid 48.48.48.96 $OPTS >> $LOG 2>&1
+echo "===== END specflow exit $? =====" >> $LOG
