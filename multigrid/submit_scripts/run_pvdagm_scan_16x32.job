@@ -51,7 +51,7 @@ export OMP_PLACES=0:64:1
 module load openmpi
 
 # PV^dag M at every M5, true residuals in the job, no eigenvectors written
-Nm=40; Nk=20; maxIter=10000; Nstop=15; rf="EvalNormSmall"
+Nm=${NM:-40}; Nk=${NK:-20}; maxIter=${MAXITER:-10000}; Nstop=${NSTOP:-15}; rf="EvalNormSmall"   # e.g. NM=96 NK=48 NSTOP=40
 runname="PVdagM_${tag}_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_M5scan_${SLURM_JOB_ID}"
 mkdir -p ${specDir}/${runname}
 $MPIRUN ./Example_pvinv_vs_pvdagm_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} ${rf} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5LIST} ${KERNEL} --noPVinv --noEvecs --residuals ${OPT} ${OPT2} > ${logDir}/${runname}.log
