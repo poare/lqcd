@@ -118,6 +118,8 @@ CORRPROJECTENDS=${CORRPROJECTENDS:-0}    # 1: A w = Q dA v with the plain A and 
 CORRBLOCKPROJECT=${CORRBLOCKPROJECT:-0}  # 1: Q_b = 1 - P P^dag on w after the update solve (keep only the part that moves the coarse space); 2: also on the right-hand side; 0: off
 KILLAFTERCAPS=${KILLAFTERCAPS:-0}        # >0: end the run after this many force solves in a row at the outer cap; 0: off
 CORRFNSTEP=${CORRFNSTEP:-0}              # >0: fine smoother GCR steps in the update's V-cycle only (the force solve keeps FNSTEP); 0: same as FNSTEP
+CORRMMAX=${CORRMMAX:-0}                  # DRIVER a0/a1: >0 search directions the update's GCR keeps; 0: same as the force solve's (OUTERMMAX)
+CORRCLEANUP=${CORRCLEANUP:-0}            # DRIVER a0/a1: >0 after each update, one inverse-iteration pass per vector of this many restarts of 10 GCR steps (QHMC-CLEANUP); 0: off
 CORRORTHO=${CORRORTHO:-0}                # 1: orthonormalize the basis after each perturbative update (Gram-Schmidt by Cholesky); 0: off
 CORRCOMPARE=${CORRCOMPARE:-0}            # 1 (CORROPERATOR old, CORRPROJECTENDS 0): also the all-orders update (A(U) on the left) from the same basis, and the angles between the spans (QHMC-COMPARE); 0: off
 DIAGCOARSEEIG=${DIAGCOARSEEIG:-0}        # >0: that many eigenvalues of the coarse operator with the smallest real part, after the setup and each diagnostic rebuild (QHMC-COARSE-EIG); 0: off
@@ -191,6 +193,8 @@ case $MGSET in
           OMMAX=8;    ONSTEP=8 ;;
   *)      echo "unknown MGSET $MGSET -- stopping"; exit 1 ;;
 esac
+OMMAX=${OUTERMMAX:-$OMMAX}      # force solve: search directions kept (also the update's, unless CORRMMAX > 0)
+ONSTEP=${OUTERNSTEP:-$ONSTEP}   # force solve: steps per restart; the cap is OUTERMAXIT x ONSTEP
 elems () { for x in $1; do printf "<elem>%s</elem>" $x; done; }
 
 # --- edit these two ---
@@ -203,7 +207,7 @@ SAVE=/lustre/orion/phy157/proj-shared/phy157_dwf/poare/subspaces/ckpoint_lat.100
 CONFIG=/lustre/orion/phy157/proj-shared/phy157_dwf/paboyle/configs/ckpoint_lat.1000   # ~/ckpoint_lat.1000 links here
 case $DRIVER in
   old) BIN=$BUILD/examples/Example_hmc_multigrid_quenched_frontier
-       if [ "$CORRKICK" != 0 ] || [ "$CUTEXTRA" != 0 ] || [ "$CORRGROUPS" != 1 ] || [ "$DIAGRESIDSPLIT" != 0 ] || [ "$DIAGCOARSEHERM" != 0 ]; then echo "CORRKICK, CUTEXTRA, CORRGROUPS, DIAGRESIDSPLIT and DIAGCOARSEHERM need DRIVER a0 or a1 -- stopping"; exit 1; fi ;;
+       if [ "$CORRKICK" != 0 ] || [ "$CUTEXTRA" != 0 ] || [ "$CORRGROUPS" != 1 ] || [ "$DIAGRESIDSPLIT" != 0 ] || [ "$DIAGCOARSEHERM" != 0 ] || [ "$CORRMMAX" != 0 ] || [ "$CORRCLEANUP" != 0 ]; then echo "CORRKICK, CUTEXTRA, CORRGROUPS, DIAGRESIDSPLIT, DIAGCOARSEHERM, CORRMMAX and CORRCLEANUP need DRIVER a0 or a1 -- stopping"; exit 1; fi ;;
   a0|a1)
        BIN=$BUILD/examples/Example_hmc_qhmc_${DRIVER}_update
        if [ "$MODE" != perturbative ] || [ "$RUNMG" != 1 ] || [ "$CORRPRECON" != mg ] || [ "$NOISEBASIS" != 0 ] || [ "$BLOCKREPAIRTAU" != 0 ]; then
@@ -315,6 +319,8 @@ cat << EOF > $PARAMS
     <CorrBlockProject>$CORRBLOCKPROJECT</CorrBlockProject>
     <KillAfterCaps>$KILLAFTERCAPS</KillAfterCaps>
     <CorrFineNstep>$CORRFNSTEP</CorrFineNstep>
+    <CorrMmax>$CORRMMAX</CorrMmax>
+    <CorrCleanup>$CORRCLEANUP</CorrCleanup>
     <CorrOrthonormalize>$CORRORTHO</CorrOrthonormalize>
     <CorrCompare>$CORRCOMPARE</CorrCompare>
     <DiagCoarseEig>$DIAGCOARSEEIG</DiagCoarseEig>
