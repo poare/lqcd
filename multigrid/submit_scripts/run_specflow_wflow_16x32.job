@@ -1,0 +1,88 @@
+#!/bin/bash
+
+# Krein index-density test, step 2 (hub: projects/krein/notes/krein-topology/09-ckpoint4000-flow.md, section 9.4):
+# spectral flow of H_W(mass) = g5 (D_W + mass) on the Wilson-flowed 16^3 x 32 ckpoint_lat.4000 (job 451166) at flow
+# time 1 and 2. Zeros in mass are the real eigenvalues lambda = -mass of D_W, and the slope at a zero is the chirality.
+# Replaces the harmonic Krylov-Schur of 451184, whose shifts inside the window never converged. Q = 2 (5Li), so the
+# signed count of zeros should be -2 in Grid's convention.
+#
+# Three scans per field, with the physical branch at Re lambda = 0.18 (t = 1) and 0.13 (t = 2):
+#   fine     mass -0.08 to -0.32 by -0.004, 20 modes: the crossings near the branch
+#   density  mass -0.12 to -0.40 by -0.02, 10 modes, site and chirality densities of the lowest 6 (which lump is it?)
+#   coarse   mass -0.36 to -1.80 by -0.06, 10 modes: any crossing higher in the window (small lumps)
+# ChebyLow must lie above the wanted h^2. The flowed field has a wide gap inside the window (|h| up to about 0.9), so the
+# coarse scan needs 1.5 (|h| < 1.22); near the branch 0.2 (|h| < 0.45) is enough.
+#
+# Boundary conditions: the program is periodic in time, 451184 was antiperiodic, so mode heights can differ slightly.
+# Densities are named with two decimals of the mass, so only the density scan (step 0.02) saves them.
+#
+# Program: tests/lanczos/Test_wilson_specflow, Grid 52540b6d or later (SaveDensity). On SDCC:
+#   module load openmpi
+#   cd /sdcc/u/poare/Grid && git pull && cd build/tests/lanczos && make Test_wilson_specflow
+#
+#   sbatch --export=ALL run_specflow_wflow_16x32.job
+#
+# Logs:       ${homedir}/lqcd/multigrid/logs/ckpoint_lat.4000/specflow_wflow_t<t>_<scan>_<jobid>.log
+# Densities:  ${staging}/ckpoint_lat.4000/specflow_wflow_<jobid>/t<t>/density/{dens,chi}_<mass>_<i>  (about 0.4 GB a field)
+
+#SBATCH --job-name=specflow_wflow
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+staging=/hpcgpfs01/work/lqcd/staging/RBC
+flowDir="${staging}/${root}/flowed/wilson_eps0p01_451166"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+outDir="${staging}/${root}/specflow_wflow_${SLURM_JOB_ID}"
+mkdir -p ${logDir}
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+TIMES=${TIMES:-"1.00 2.00"}
+
+# scan <name> <start> <end> <step> <Nstop> <ChebyLow> <SaveDensity>; uses ${t}
+scan () {
+  local run="${outDir}/t${t}/$1"
+  mkdir -p ${run}
+  cd ${run}
+  ln -sf ${flowDir}/U_flow_t${t} config
+  cat > LanParams.xml <<EOF
+<?xml version="1.0"?>
+<grid>
+  <LanczosParameters>
+    <mass>$2</mass>
+    <ChebyLow>$6</ChebyLow>
+    <ChebyHigh>70.0</ChebyHigh>
+    <ChebyOrder>31</ChebyOrder>
+    <MassStep>$4</MassStep>
+    <MassEnd>$3</MassEnd>
+    <Nstop>$5</Nstop>
+    <SaveDensity>$7</SaveDensity>
+  </LanczosParameters>
+</grid>
+EOF
+  $MPIRUN ${homedir}/Grid/build/tests/lanczos/Test_wilson_specflow --mpi ${mpigrid} --grid ${vol} ${OPT} \
+    > ${logDir}/specflow_wflow_t${t}_$1_${SLURM_JOB_ID}.log 2>&1
+}
+
+for t in ${TIMES}; do
+  if [ ! -f ${flowDir}/U_flow_t${t} ]; then echo "missing ${flowDir}/U_flow_t${t}"; continue; fi
+  scan fine    -0.08 -0.32 -0.004 20 0.2 0
+  scan density -0.12 -0.40 -0.02  10 0.2 6
+  scan coarse  -0.36 -1.80 -0.06  10 1.5 0
+done
