@@ -1,0 +1,51 @@
+#!/bin/bash
+
+# pv-inv-spec section 16: low spectrum of Shamir PV^dag M from the low PV^dag PV doublets and (PV^dag M)^{-1},
+# on ckpoint_lat.4000 (16^3 x 32), Ls 32, m 0.1. Example_pvdagm_doublets: one 4D Lanczos at p = pi/Ls for NDOUB
+# levels, then 2 NDOUB solves with M. Prints, per doublet, the real/complex rule and, from the lowest K doublets
+# together, theta, its Krein sign and rho (about 1 for a ladder mode, about lambda for an overlap mode).
+# Compare at M5 1.4 with the Krylov-Schur theta of 452570.
+#   sbatch run_pvdagm_doublets_16x32.job
+#   sbatch --export=ALL,M5=1.8 run_pvdagm_doublets_16x32.job
+#
+# Build once: cd Grid; git pull; ./scripts/filelist; cd build/examples; make Example_pvdagm_doublets
+
+#SBATCH --job-name=pvdagm_doublets_16x32
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 04:00:00
+
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+Ls=${Ls:-32}
+M5=${M5:-1.4}
+mass=${MASS:-0.1}
+NDOUB=${NDOUB:-12}
+EXTRA=${EXTRA:-""}   # extra driver flags, e.g. "--cg-tol 1e-8"
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+runname="PVdagM_doublets_Shamir_Ls${Ls}_M5${M5}_m${mass}_Nd${NDOUB}_${SLURM_JOB_ID}"
+mkdir -p ${logDir} ${specDir}/${runname}
+$MPIRUN ./Example_pvdagm_doublets ${inFile} ${specDir}/${runname}/matrices.txt --mpi ${mpigrid} --grid ${vol} \
+  --Ls ${Ls} --mass ${mass} --M5 ${M5} --Ndoub ${NDOUB} ${EXTRA} ${OPT} > ${logDir}/${runname}.log
