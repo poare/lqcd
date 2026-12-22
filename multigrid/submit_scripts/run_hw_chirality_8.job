@@ -1,0 +1,62 @@
+#!/bin/bash
+
+# pv-inv-spec / writeup pvdagm_spectrum, Shamir doublet splitting: measure the low modes of H_W = g5 D_W(-M5)
+# directly on ckpoint_EODWF_lat.125 (8^4), to compare with the chirality chi fitted from the PV^dag PV doublet
+# 2x2 (figures/pvdagm_spectra/make_figures.py, r5 figures). For each mass it prints "mass : h chi_re chi_im"
+# for the NSTOP lowest |h|, with h signed and chi = <v, g5 v>.
+# M5 = 1.2, 1.4, 1.6, 1.8 are mass = -1.2, -1.4, -1.6, -1.8; one job covers all four.
+# 16^3 x 32 needs no run: topo_specflow_448184 (mass -1.36 to -1.9 by -0.02) already has -1.4 and -1.8.
+#
+# Existing program, no Grid changes: tests/lanczos/Test_wilson_specflow (Grid 13b70745 or later).
+# Build first if needed (on SDCC):
+#   module load openmpi
+#   cd /sdcc/u/poare/Grid/build/tests/lanczos && make Test_wilson_specflow
+#
+#   sbatch run_hw_chirality_8.job
+
+#SBATCH --job-name=hw_chirality_8
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 2:00:00
+
+MPIRUN='srun -N1 -n1'
+
+root="ckpoint_EODWF_lat.125"
+homedir=/sdcc/u/poare
+cfgdir="${homedir}/PETSc-Grid"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+runDir="${homedir}/lqcd/multigrid/topology/${root}/hw_chirality_${SLURM_JOB_ID}"
+mkdir -p ${logDir} ${runDir}
+
+mpigrid=1.1.1.1
+vol=8.8.8.8
+OPT='  --shm-mpi 0 --shm 2048 '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+cd ${runDir}
+ln -sf ${cfgdir}/${root} config
+# Chebyshev(lo, hi, order) on D^dag D: lo must lie above the wanted h^2. The fitted |h| on this config go up to
+# 0.16 (third doublet at M5 1.6), so lo = 0.1 (|h| < 0.32) covers them; hi > lambda_max(D^dag D) <= (8 - |mass|)^2 < 70.
+# NSTOP 20 so the three lowest doublets' modes are inside the printed set at every M5.
+cat > LanParams.xml <<EOF
+<?xml version="1.0"?>
+<grid>
+  <LanczosParameters>
+    <mass>-1.2</mass>
+    <ChebyLow>0.1</ChebyLow>
+    <ChebyHigh>70.0</ChebyHigh>
+    <ChebyOrder>31</ChebyOrder>
+    <MassStep>-0.2</MassStep>
+    <MassEnd>-1.8</MassEnd>
+    <Nstop>20</Nstop>
+  </LanczosParameters>
+</grid>
+EOF
+$MPIRUN ${homedir}/Grid/build/tests/lanczos/Test_wilson_specflow --mpi ${mpigrid} --grid ${vol} ${OPT} > ${logDir}/hw_chirality_${SLURM_JOB_ID}.log
