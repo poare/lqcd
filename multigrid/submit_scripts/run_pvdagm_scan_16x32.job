@@ -23,7 +23,7 @@ MPIRUN='srun -N8 -n'${nproc}
 kernel=${kernel:-mobius}          # set per job: kernel=shamir Ls=24 sbatch --export=ALL ...
 Ls=${Ls:-16}
 M5LIST=${M5LIST:-1.2,1.4,1.6,1.8}
-mass=0.1
+mass=${MASS:-0.1}
 case ${kernel} in
   mobius) KERNEL='--b 1.5 --c 0.5'; tag="Mobius" ;;
   shamir) KERNEL='--b 1.0 --c 0.0'; tag="Shamir" ;;
