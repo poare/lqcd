@@ -1,0 +1,61 @@
+#!/bin/bash
+
+# pv-inv-spec GEVP M psi = zeta PV psi in the span of the low PV^dag M eigenvectors, compared with the PV^-1 M spectrum
+# (notes pv-inv-spec.md, Sec. 20), on ckpoint_EODWF_lat.125 (8^4). One job for all runs, 1 node:
+#   sbatch run_evecdiag_gevp_8.job
+# Step 2 of run_pvinv_evecdiag_8.job only, on the eigenvectors that jobs 452255-452262 saved to staging. No solves.
+# Writes gevp.txt into each M5_<M5> run directory and rewrites the other Example_pvdagm_evec_diag outputs there.
+# RUNS = list of KERN:Ls:jobid. A run whose eigenvectors are missing is reported and skipped.
+
+#SBATCH --job-name=evecdiag_gevp_8
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 04:00:00
+
+MPIRUN='srun -N1 -n1'
+
+RUNS=${RUNS:-"Shamir:8:452259 Shamir:16:452260 Shamir:24:452261 Shamir:32:452262 Mobius:8:452255 Mobius:16:452256 Mobius:24:452257 Mobius:32:452258"}
+M5_LIST=${M5_LIST:-"1.40 1.80"}
+mass=0.1
+Nk=20
+
+root="ckpoint_EODWF_lat.125"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/ckpoint_EODWF_lat.125"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+stgDir="/hpcgpfs01/work/lqcd/staging/${root}/ks_evecs"
+mkdir -p ${logDir}
+
+cd ${homedir}/Grid/build/examples
+
+mpigrid=1.1.1.1
+vol=8.8.8.8
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+for run in ${RUNS}; do
+  IFS=: read KERN Ls id <<< "${run}"
+  if [ "${KERN}" = "Shamir" ]; then b=1.0; c=0.0; else b=1.5; c=0.5; fi
+  runname="PVinv_vs_PVdagM_${KERN}_Ls${Ls}_m${mass}_Nm40_Nk${Nk}_evecdiag_${id}"
+  for M5 in ${M5_LIST}; do
+    sub="M5_${M5}"
+    evecDir="${stgDir}/${runname}/${sub}"
+    if ! ls ${evecDir}/PVdagM_evecs* ${evecDir}/PVinvM_evecs* > /dev/null 2>&1; then
+      echo "SKIP ${runname}/${sub}: eigenvectors not found in ${evecDir}"
+      continue
+    fi
+    mkdir -p ${specDir}/${runname}/${sub}
+    log="${logDir}/GEVP_${KERN}_Ls${Ls}_m${mass}_evecdiag_${id}_${sub}_${SLURM_JOB_ID}.log"
+    $MPIRUN ./Example_pvdagm_evec_diag ${Nk} ${inFile} ${specDir}/${runname}/${sub} --evecDir ${evecDir} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} --b ${b} --c ${c} ${OPT} > ${log}
+    echo "${runname}/${sub}: exit $?"
+  done
+done
