@@ -3,7 +3,10 @@
 # pv-inv-spec GEVP M psi = zeta PV psi in the span of the low PV^dag M eigenvectors, compared with the PV^-1 M spectrum
 # (notes pv-inv-spec.md, Sec. 20), on ckpoint_EODWF_lat.125 (8^4). One job for all runs, 1 node:
 #   sbatch run_evecdiag_gevp_8.job
-# Step 2 of run_pvinv_evecdiag_8.job only, on the eigenvectors that jobs 452255-452262 saved to staging. No solves.
+#   sbatch --export=ALL,REFINE=2 run_evecdiag_gevp_8.job
+# Step 2 of run_pvinv_evecdiag_8.job only, on the eigenvectors that jobs 452255-452262 saved to staging. No solves
+# for REFINE=0 (default). REFINE=n repeats the GEVP after each of n steps w -> M^-1 PV w and also writes gevp_refine<r>.txt:
+# Nk CG solves on M^dag M per step and run.
 # Writes gevp.txt into each M5_<M5> run directory and rewrites the other Example_pvdagm_evec_diag outputs there.
 # RUNS = list of KERN:Ls:jobid. A run whose eigenvectors are missing is reported and skipped.
 
@@ -19,6 +22,7 @@ MPIRUN='srun -N1 -n1'
 
 RUNS=${RUNS:-"Shamir:8:452259 Shamir:16:452260 Shamir:24:452261 Shamir:32:452262 Mobius:8:452255 Mobius:16:452256 Mobius:24:452257 Mobius:32:452258"}
 M5_LIST=${M5_LIST:-"1.40 1.80"}
+REFINE=${REFINE:-0}
 mass=0.1
 Nk=20
 
@@ -55,7 +59,7 @@ for run in ${RUNS}; do
     fi
     mkdir -p ${specDir}/${runname}/${sub}
     log="${logDir}/GEVP_${KERN}_Ls${Ls}_m${mass}_evecdiag_${id}_${sub}_${SLURM_JOB_ID}.log"
-    $MPIRUN ./Example_pvdagm_evec_diag ${Nk} ${inFile} ${specDir}/${runname}/${sub} --evecDir ${evecDir} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} --b ${b} --c ${c} ${OPT} > ${log}
+    $MPIRUN ./Example_pvdagm_evec_diag ${Nk} ${inFile} ${specDir}/${runname}/${sub} --evecDir ${evecDir} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} --b ${b} --c ${c} --refine ${REFINE} ${OPT} > ${log}
     echo "${runname}/${sub}: exit $?"
   done
 done
