@@ -1,0 +1,57 @@
+#!/bin/bash
+
+# pv-inv-spec section 16: Example_pvdagm_doublets over Ls and M5, Shamir, m 0.1, one point after another.
+# Compare theta with the Krylov-Schur runs in brackets.
+#   sbatch run_pvdagm_doublets_scan.job                                                    16^3 x 32 [446304-446307, 452570]
+#   sbatch --nodes=1 -t 04:00:00 --export=ALL,LAT=8 run_pvdagm_doublets_scan.job           8^4 [443017-443020, 443319, 443320]
+#   sbatch --export=ALL,LAT=32,LSLIST=16,M5LIST=1.8 run_pvdagm_doublets_scan.job           32^3 x 64 [446359]
+# Lists are colon separated, since commas end a variable in --export: LSLIST=16:32
+
+#SBATCH --job-name=pvdagm_doublets_scan
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 08:00:00
+
+LAT=${LAT:-16}
+LSLIST=${LSLIST:-32:24:16:8}
+M5LIST=${M5LIST:-1.2:1.4:1.6:1.8}
+mass=${MASS:-0.1}
+NDOUB=${NDOUB:-12}
+EXTRA=${EXTRA:-""}   # extra driver flags
+
+homedir=/sdcc/u/poare
+case ${LAT} in
+  8)  nodes=1; mpigrid=1.1.1.1; vol=8.8.8.8;     root="ckpoint_EODWF_lat.125"; inFile="${homedir}/PETSc-Grid/${root}" ;;
+  16) nodes=8; mpigrid=2.2.2.1; vol=16.16.16.32; root="ckpoint_lat.4000";      inFile="${homedir}/PETSc-Grid/${root}" ;;
+  32) nodes=8; mpigrid=1.2.2.2; vol=32.32.32.64; root="ckpoint_lat.2780";      inFile="${homedir}/configs/32I/${root}" ;;
+  *)  echo "LAT must be 8, 16 or 32"; exit 1 ;;
+esac
+[ "${SLURM_JOB_NUM_NODES}" = "${nodes}" ] || { echo "LAT=${LAT} needs --nodes=${nodes}"; exit 1; }
+MPIRUN="srun -N${nodes} -n${nodes}"
+
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+
+cd ${homedir}/Grid/build/examples
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+mkdir -p ${logDir}
+for Ls in ${LSLIST//:/ }; do
+  # The filter must start above the levels wanted, and the floor 4 sin^2(pi/2Ls) is 0.15 at Ls 8: floor + 0.09
+  lo=$(awk -v L=${Ls} 'BEGIN { s = sin(atan2(0,-1)/(2*L)); printf "%.4f", 4*s*s + 0.09 }')
+  for M5 in ${M5LIST//:/ }; do
+    runname="PVdagM_doublets_Shamir_Ls${Ls}_M5${M5}_m${mass}_Nd${NDOUB}_${SLURM_JOB_ID}"
+    mkdir -p ${specDir}/${runname}
+    $MPIRUN ./Example_pvdagm_doublets ${inFile} ${specDir}/${runname}/matrices.txt --mpi ${mpigrid} --grid ${vol} \
+      --Ls ${Ls} --mass ${mass} --M5 ${M5} --Ndoub ${NDOUB} --cheby-lo ${lo} ${EXTRA} ${OPT} > ${logDir}/${runname}.log
+  done
+done
