@@ -1,0 +1,95 @@
+#!/bin/bash
+
+# Krein artifact study (hub: projects/krein/notes/krein-topology/13-topological-artifacts.md, section 13.14):
+# spectral flow of H_W(mass) = g5 (D_W + mass) on the Wilson-flowed fields of trajectory 702 (32^4) from job 452947.
+# Does the index of the flowed field agree with the flowed 5Li charge at every M = -mass in the window?
+#
+# Unflowed, the index depends on M at both frames, and the t = 4 charge differs from the index at M = 1.8 at MD 4.0:
+#   MD 4.0    the defect's eigenvalue is positive for 0.942 < M < 2.102 (unit absent), 5Li charge -2 (unit present)
+#   MD 3.30   the defect's eigenvalue is negative for 0.886 < M < 0.972 only,          5Li charge -1 (unit absent)
+# Expected if flowing removes the M dependence in favor of the 5Li charge, for the defect's line above the branch:
+#   MD 4.0    negative across the window by t = 2-4; at t = 1 it may still cross zero inside the window
+#   MD 3.30   positive across the window by t = 2-4
+# On the 16^3 x 32 ckpoint_lat.4000 (job 452948) a zero at lambda = 0.96 at t = 1 was gone at t = 2.
+#
+# Three scans per field, all above the physical branch (Re lambda = 0.18 at t = 1, 0.13 at t = 2 on ckpoint_lat.4000):
+#   low      mass -0.40 to -0.80 by -0.05, 10 modes, ChebyLow 0.2 (|h| < 0.45; many lumps' lines lie close together here)
+#   high     mass -0.80 to -2.00 by -0.05, 10 modes, ChebyLow 1.0 (|h| < 1; the flowed field has a wide gap)
+#   density  mass -0.60 to -1.80 by -0.40, 10 modes, site and chirality densities of the lowest 4: is the lowest line
+#            on the defect, array index (t,z,y,x) = (22,2,24,20)?
+# The scans see zeros above lambda = 0.40 only, so they test the M dependence and not the total index.
+#
+# Cost: 100 s per mass on the unflowed 32^4 (jobs 451337-339); 38 masses a field, so about 1 h a field if the flowed
+# fields behave the same (not measured), 6 h for the default 6 fields.
+#
+# Program: tests/lanczos/Test_wilson_specflow, Grid 52540b6d or later (SaveDensity), as built for job 452948.
+#
+#   sbatch --export=ALL run_specflow_wflow_702.job
+#
+# Logs:       ${homedir}/lqcd/multigrid/logs/702/specflow_wflow_U_smr_<MD>_t<t>_<scan>_<jobid>.log
+# Densities:  ${staging}/702_flow/specflow_wflow_<jobid>/U_smr_<MD>/t<t>/density/{dens,chi}_<mass>_<i>  (0.5 GB a field)
+
+#SBATCH --job-name=specflow_wflow_702
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+nproc=8
+MPIRUN='srun -N8 -n'${nproc}
+
+homedir=/sdcc/u/poare
+staging=/hpcgpfs01/work/lqcd/staging/RBC
+flowDir="${staging}/702_flow/flow_density_452947/flowed"
+logDir="${homedir}/lqcd/multigrid/logs/702"
+outDir="${staging}/702_flow/specflow_wflow_${SLURM_JOB_ID}"
+mkdir -p ${logDir}
+
+mpigrid=2.2.2.1
+vol=32.32.32.32
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+FRAMES=${FRAMES:-"4.000000 3.300000"}
+TIMES=${TIMES:-"1.00 2.00 4.00"}
+
+# scan <name> <start> <end> <step> <Nstop> <ChebyLow> <SaveDensity>; uses ${md} and ${t}
+scan () {
+  local run="${outDir}/U_smr_${md}/t${t}/$1"
+  mkdir -p ${run}
+  cd ${run}
+  ln -sf ${flowDir}/U_smr_${md}/U_flow_t${t} config
+  cat > LanParams.xml <<EOX
+<?xml version="1.0"?>
+<grid>
+  <LanczosParameters>
+    <mass>$2</mass>
+    <ChebyLow>$6</ChebyLow>
+    <ChebyHigh>70.0</ChebyHigh>
+    <ChebyOrder>31</ChebyOrder>
+    <MassStep>$4</MassStep>
+    <MassEnd>$3</MassEnd>
+    <Nstop>$5</Nstop>
+    <SaveDensity>$7</SaveDensity>
+  </LanczosParameters>
+</grid>
+EOX
+  $MPIRUN ${homedir}/Grid/build/tests/lanczos/Test_wilson_specflow --mpi ${mpigrid} --grid ${vol} ${OPT} \
+    > ${logDir}/specflow_wflow_U_smr_${md}_t${t}_$1_${SLURM_JOB_ID}.log 2>&1
+}
+
+for md in ${FRAMES}; do
+  for t in ${TIMES}; do
+    cfg="${flowDir}/U_smr_${md}/U_flow_t${t}"
+    if [ ! -f ${cfg} ]; then echo "missing ${cfg}"; continue; fi
+    scan high    -0.80 -2.00 -0.05 10 1.0 0
+    scan low     -0.40 -0.80 -0.05 10 0.2 0
+    scan density -0.60 -1.80 -0.40 10 1.0 4
+  done
+done
