@@ -1,0 +1,71 @@
+#!/bin/bash
+
+# pv-inv-spec physical-mode identification on ckpoint_lat.4000 (16^3 x 32): the 16^3 version of run_pvinv_evecdiag_8.job.
+#   sbatch run_pvinv_evecdiag_16x32.job                                            Shamir, Ls 32, M5 1.4 (the point in the writeup)
+#   sbatch --export=ALL,Ls=24,M5LIST=1.4:1.8 run_pvinv_evecdiag_16x32.job          other points; M5 values separated by colons
+# Step 1: Example_pvinv_vs_pvdagm_spec, PV^dag M and PV^-1 M spectra, eigenvectors to staging, true residuals in the job.
+#         Compare PVdagM_krein.txt with 446304-446307.
+# Step 2: Example_pvdagm_evec_diag on those eigenvectors, one call per M5: q = |PV w|^2 / |w|^2 of each PV^dag M mode w
+#         (ladder test r = |theta| / q) and overlaps O_ij = |<v_i, w_j>| with the PV^-1 M modes v. No PV solves.
+# If step 1 finishes but step 2 does not, rerun step 2 alone:
+#   sbatch --export=ALL,STEP1ID=<job id of step 1> run_pvinv_evecdiag_16x32.job
+# Storage: 25 MB x Ls per vector, so 32 GB per M5 at Ls 32 (2 operators x 20 vectors). Nothing is deleted here.
+
+#SBATCH --job-name=pvinv_evecdiag_16
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 24:00:00
+
+set -o pipefail
+MPIRUN='srun -N8 -n8'
+
+KERN=${KERN:-Shamir}              # Mobius (b 1.5, c 0.5) or Shamir (b 1, c 0)
+Ls=${Ls:-32}
+mass=${MASS:-0.1}
+M5LIST=${M5LIST:-1.4}             # colon separated, since commas end a variable in --export
+STEP1ID=${STEP1ID:-""}
+case ${KERN} in
+  Mobius) b=1.5; c=0.5 ;;
+  Shamir) b=1.0; c=0.0 ;;
+  *) echo "KERN must be Mobius or Shamir"; exit 1 ;;
+esac
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+stgDir="/hpcgpfs01/work/lqcd/staging/RBC/${root}/ks_evecs"
+mkdir -p ${logDir} ${stgDir} || exit 1
+
+cd ${homedir}/Grid/build/examples || exit 1
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+OPT2='  --auto-tune --verbose_add cg_performance '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+Nm=40; Nk=20; maxIter=10000; Nstop=15; rf="EvalNormSmall"
+runname="PVinv_vs_PVdagM_${KERN}_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_evecdiag_${STEP1ID:-${SLURM_JOB_ID}}"
+
+# Step 1: PV^dag M and PV^-1 M, eigenvectors to staging
+if [ -z "${STEP1ID}" ]; then
+  mkdir -p ${specDir}/${runname}
+  $MPIRUN ./Example_pvinv_vs_pvdagm_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} ${rf} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5LIST//:/,} --b ${b} --c ${c} --evecDir ${stgDir}/${runname} --residuals ${OPT} ${OPT2} > ${logDir}/${runname}.log || { echo "step 1 failed"; exit 1; }
+fi
+
+# Step 2: eigenvector diagnostics, one call per M5
+for M5 in ${M5LIST//:/ }; do
+  sub="M5_$(printf '%.2f' ${M5})"
+  $MPIRUN ./Example_pvdagm_evec_diag ${Nk} ${inFile} ${specDir}/${runname}/${sub} --evecDir ${stgDir}/${runname}/${sub} --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} --b ${b} --c ${c} ${OPT} > ${logDir}/${runname/PVinv_vs_PVdagM/EvecDiag}_${sub}.log || echo "step 2 failed at M5 ${M5}"
+done
+du -sh ${stgDir}/${runname}
