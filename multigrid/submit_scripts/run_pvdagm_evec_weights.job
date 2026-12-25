@@ -1,0 +1,82 @@
+#!/bin/bash
+
+# pv-inv-spec section 21: where the measured PV^dag M eigenvectors live. For each one, its weight in each of the lowest
+# NDOUB PV^dag PV doublets and rho = 1/(1 + (1-m) dln(theta)/dm), from Example_pvdagm_doublets --evecs --no-solves
+# (a 4D Lanczos and inner products). Shamir, m 0.1.
+#   sbatch --nodes=1 -t 04:00:00 --export=ALL,LAT=8 run_pvdagm_evec_weights.job     8^4, eigenvectors of 452259-452262
+#   sbatch run_pvdagm_evec_weights.job                                              16^3 x 32, Ls 32, M5 1.4: first repeats
+#                                                                                   452570 (Nm 96, Nk 48) with eigenvectors saved
+# If the 16^3 eigenvectors are saved but the weights are not done, rerun that step alone:
+#   sbatch --export=ALL,STEP1ID=<job id> run_pvdagm_evec_weights.job
+# Storage: 16^3 writes 48 vectors of 25 MB x Ls to staging, 38 GB at Ls 32. Nothing is deleted here.
+
+#SBATCH --job-name=pvdagm_evec_weights
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 12:00:00
+
+set -o pipefail
+LAT=${LAT:-16}
+NDOUB=${NDOUB:-12}
+STEP1ID=${STEP1ID:-""}
+mass=0.1
+
+homedir=/sdcc/u/poare
+case ${LAT} in
+  8)  nodes=1; mpigrid=1.1.1.1; vol=8.8.8.8;     root="ckpoint_EODWF_lat.125"; stgRoot="/hpcgpfs01/work/lqcd/staging/${root}" ;;
+  16) nodes=8; mpigrid=2.2.2.1; vol=16.16.16.32; root="ckpoint_lat.4000";      stgRoot="/hpcgpfs01/work/lqcd/staging/RBC/${root}" ;;
+  *)  echo "LAT must be 8 or 16"; exit 1 ;;
+esac
+[ "${SLURM_JOB_NUM_NODES}" = "${nodes}" ] || { echo "LAT=${LAT} needs --nodes=${nodes}"; exit 1; }
+MPIRUN="srun -N${nodes} -n${nodes}"
+
+inFile="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+stgDir="${stgRoot}/ks_evecs"
+mkdir -p ${logDir} || exit 1
+
+cd ${homedir}/Grid/build/examples || exit 1
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+# weights <Ls> <M5> <eigenvector file> <number of vectors> <id of the run that wrote them>
+weights() {
+  local Ls=$1 M5=$2 file=$3 nev=$4 id=$5 lo
+  [ -s ${file} ] || { echo "SKIP Ls ${Ls} M5 ${M5}: no ${file}"; return; }
+  # The filter must start above the levels wanted (floor 4 sin^2(pi/2Ls)), as in run_pvdagm_doublets_scan.job
+  lo=$(awk -v L=${Ls} 'BEGIN { s = sin(atan2(0,-1)/(2*L)); printf "%.4f", 4*s*s + 0.09 }')
+  $MPIRUN ./Example_pvdagm_doublets ${inFile} unused --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} \
+    --Ndoub ${NDOUB} --cheby-lo ${lo} --evecs ${file} --Nev ${nev} --no-solves ${OPT} \
+    > ${logDir}/EvecWeights_Shamir_Ls${Ls}_M5${M5}_m${mass}_Nd${NDOUB}_evecs${id}_${SLURM_JOB_ID}.log
+  echo "Ls ${Ls} M5 ${M5}: exit $?"
+}
+
+if [ ${LAT} = 8 ]; then
+  for run in 8:452259 16:452260 24:452261 32:452262; do
+    IFS=: read Ls id <<< "${run}"
+    for M5 in 1.4 1.8; do
+      weights ${Ls} ${M5} ${stgDir}/PVinv_vs_PVdagM_Shamir_Ls${Ls}_m${mass}_Nm40_Nk20_evecdiag_${id}/M5_${M5}0/PVdagM_evecs 20 ${id}
+    done
+  done
+else
+  Ls=32; M5=1.4; Nm=96; Nk=48; Nstop=40
+  id=${STEP1ID:-${SLURM_JOB_ID}}
+  runname="PVdagM_Shamir_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_evecs_${id}"
+  if [ -z "${STEP1ID}" ]; then
+    mkdir -p ${specDir}/${runname} ${stgDir} || exit 1
+    $MPIRUN ./Example_pvinv_vs_pvdagm_spec ${Nm} ${Nk} 10000 ${Nstop} ${inFile} ${specDir}/${runname} EvalNormSmall --mpi ${mpigrid} --grid ${vol} \
+      --Ls ${Ls} --mass ${mass} --M5 ${M5} --b 1.0 --c 0.0 --noPVinv --residuals --evecDir ${stgDir}/${runname} ${OPT} --auto-tune --verbose_add cg_performance \
+      > ${logDir}/${runname}.log || { echo "step 1 failed"; exit 1; }
+  fi
+  weights ${Ls} ${M5} ${stgDir}/${runname}/M5_${M5}0/PVdagM_evecs ${Nk} ${id}
+  du -sh ${stgDir}/${runname}
+fi
