@@ -1,0 +1,54 @@
+#!/bin/bash
+
+# Krein exploration, run local-flow (hub: projects/krein/notes/krein-exploration/cluster/local-flow/README.md).
+# Local spectral flow of H_W on trajectory 702 at the defect site and two control sites.
+# Needs the new driver Example_hw_local_flow in /sdcc/u/poare/Grid/examples (see README, "Before running").
+#   sbatch --export=ALL,PART=A run_local_flow.job     # M = 1.8 against MD time
+#   sbatch --export=ALL,PART=B run_local_flow.job     # mass scan, and the eight-site block
+
+#SBATCH --job-name=local_flow
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH -t 04:00:00
+
+homedir=/sdcc/u/poare
+cfgDir=/hpcgpfs01/work/lqcd/staging/RBC/32Ifine-rho0.124-tau4/702
+logDir="${homedir}/lqcd/multigrid/logs/702"
+exe=${homedir}/Grid/build/examples/Example_hw_local_flow
+OPT='--mpi 2.2.2.1 --grid 32.32.32.32 --shm-mpi 0 --shm 16384 --comms-overlap --comms-concurrent --dslash-asm'
+mkdir -p ${logDir}
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+module load openmpi
+
+# sites in Grid order x.y.z.t; the hub writes (t,z,y,x)
+defect="20.24.2.22"          # (22,2,24,20)
+lump="4.8.0.20"              # (20,0,8,4)
+spike="14.12.24.6"           # (6,24,12,14)
+block="21.24.2.22;20.25.2.22;21.25.2.22;20.24.2.23;21.24.2.23;20.25.2.23;21.25.2.23"   # with the defect site: 8 sites, 33% of the crossing mode
+
+# run <tag> <masses> <sites> <MD ...>
+run() {
+tag=$1; masses=$2; sites=$3; shift 3
+for md in "$@"; do
+  f=${cfgDir}/U_smr_${md}
+  if [ ! -f ${f} ]; then echo "missing ${f}"; continue; fi
+  srun -N8 -n8 ${exe} ${f} "${masses}" "${sites}" ${OPT} > ${logDir}/local_flow_${tag}_U_smr_${md}_${SLURM_JOB_ID}.log 2>&1
+done
+}
+
+if [ "${PART}" = "A" ]; then
+  # the two crossings first, then the gap, then outside it
+  run A 1.8 "${defect};${lump};${spike}" 3.475000 3.487500 3.950000 3.958333 3.960417 \
+    3.700000 3.600000 3.800000 3.500000 3.550000 3.650000 3.750000 3.850000 3.900000 3.925000 \
+    3.450000 3.400000 3.350000 3.300000 3.250000 3.200000 3.100000 3.000000 4.000000
+elif [ "${PART}" = "B" ]; then
+  run B 1.5,1.6,1.7,1.9,2.0 "${defect}" 3.700000 3.200000 3.450000 4.000000
+  run C 1.8 "${defect};${lump};${spike};${block}" 3.700000 3.200000 3.950000 4.000000
+else
+  echo "set PART=A or PART=B"; exit 1
+fi
