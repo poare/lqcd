@@ -32,7 +32,8 @@ Synthesized:
   QHMC-ROUNDS     one per refresh pass over the basis (a pass starts at vector
                   0's refine-in), and one for the setup's rounds: n rounds, GCR(10,10) steps and final residual,
                   and |<v|Op|v>| before (vopv_in) and after (vopv_out) each round
-                  over the vectors, as mean / min / max
+                  over the vectors, as mean / min / max.  With RefreshGroup, one per pass over the group
+                  or the rest, after the QHMC-ROLLING line that names it
   QHMC-TESTROUNDS the same, for each round of the diagnostics' test vectors
                   (between QHMC-TESTGEN begin and end; v4)
   QHMC-CORRGCR    the same, for the plain GCR solves of one correction batch
@@ -225,6 +226,8 @@ class Compactor:
             if "QHMC-CORRECT" in line:
                 self.flush_corr()
                 self.flush_rounds("QHMC-CORRGCR")   # CorrPrecon none: the batch's plain GCR solves
+            if "QHMC-ROLLING" in line:
+                self.flush_rounds()          # RefreshGroup: one ROUNDS line per pass over the group or the rest
             if "QHMC-TESTGEN begin" in line:
                 self.flush_rounds()
                 self.round_tag = "QHMC-TESTROUNDS"

@@ -168,6 +168,9 @@ REFRESHMAXOUTER=${REFRESHMAXOUTER:-1}
 REFRESHORTHO=${REFRESHORTHO:-0}
 REFRESHKICK=${REFRESHKICK:-0}            # noise relative to |v|, once per update before the first pass; 0: none
 REFRESHKICKSHAPE=${REFRESHKICKSHAPE:-global} # global: uniform noise; site: noise shaped to |v(x)| site by site
+REFRESHGROUP=${REFRESHGROUP:-0}          # rolling refresh, DRIVER old: >0 only that many vectors per update get the noise and the full refresh above, in turn (divides 60); 0: all
+REFRESHRESTPASSES=${REFRESHRESTPASSES:-3}     # REFRESHGROUP: passes on the other vectors, no noise; 0 leaves them alone
+REFRESHRESTMAXOUTER=${REFRESHRESTMAXOUTER:-1} # REFRESHGROUP: restarts of 10 GCR steps in each of those passes
 NOISEBASIS=${NOISEBASIS:-0}              # 1: start from Gaussian noise (k = 0 of the A^{-k} scan)
 OUTERMAXIT=${OUTERMAXIT:-13}             # restarts of the outer GCR, 12 steps each
 TIMEOUT=${TIMEOUT:-235m}                 # keep a few minutes under --time
@@ -293,6 +296,9 @@ cat << EOF > $PARAMS
     <RefreshOrthonormalise>$REFRESHORTHO</RefreshOrthonormalise>
     <RefreshKick>$REFRESHKICK</RefreshKick>
     <RefreshKickShape>$REFRESHKICKSHAPE</RefreshKickShape>
+    <RefreshGroup>$REFRESHGROUP</RefreshGroup>
+    <RefreshRestPasses>$REFRESHRESTPASSES</RefreshRestPasses>
+    <RefreshRestMaxOuter>$REFRESHRESTMAXOUTER</RefreshRestMaxOuter>
     <NoiseBasis>$NOISEBASIS</NoiseBasis>
     <CorrTol>$CORRTOL</CorrTol>
     <CorrMaxRestarts>$CORRMAXRESTARTS</CorrMaxRestarts>
