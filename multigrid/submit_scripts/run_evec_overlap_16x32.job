@@ -3,22 +3,31 @@
 # pv-inv-spec: are the PV^dag M pairs near 0.0189 +- 0.0030i and 0.0199 +- 0.0035i physical? Overlaps of the 48 PV^dag M
 # eigenvectors of 456331 (theta up to about 0.025) with the 20 low PV^-1 M eigenvectors of 456327, on ckpoint_lat.4000
 # (16^3 x 32), Shamir, Ls 32, M5 1.4, m 0.1. Inner products only, no solves and no new eigenvectors.
-#   sbatch run_evec_overlap_16x32.job
+#   sbatch run_evec_overlap_16x32.job                          1 node
+#   sbatch --nodes=8 -t 01:00:00 run_evec_overlap_16x32.job    8 nodes
+# Memory: 164 vectors of 25 MB x Ls (w, M w, PV w and v), 132 GB in all, plus the 16 GB of --shm per node.
 # Output, in the spectra directory of 456331:
 #   evec_overlaps.txt   O_ij = |<v_i, w_j>|, 20 x 48 (v: PV^-1 M, w: PV^dag M); physical if some O_ij > 0.5
 #   PVinvM_span.txt     weight of each w_j in the span of the converged v_i
 # 453989 is the run name under which 456327 saved the PV^-1 M eigenvectors.
 
 #SBATCH --job-name=evec_overlap_16
-#SBATCH --nodes=8
+#SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --partition=riken
 #SBATCH -q riken
 #SBATCH --account=rbrcgeneral
-#SBATCH -t 01:00:00
+#SBATCH --mem=0
+#SBATCH -t 02:00:00
 
 set -o pipefail
-MPIRUN='srun -N8 -n8'
+nodes=${SLURM_JOB_NUM_NODES}
+case ${nodes} in
+  1) mpigrid=1.1.1.1 ;;
+  8) mpigrid=2.2.2.1 ;;
+  *) echo "use 1 or 8 nodes"; exit 1 ;;
+esac
+MPIRUN="srun -N${nodes} -n${nodes}"
 
 Ls=32; M5=1.4; mass=0.1
 Nk=20                             # PV^-1 M eigenvectors
@@ -47,6 +56,6 @@ export OMP_PLACES=0:64:1
 module load openmpi
 
 $MPIRUN ./Example_pvdagm_evec_diag ${Nk} ${inFile} ${specDir}/${pvdag} --evecDir ${stgDir}/${pvinv} --pvdagDir ${stgDir}/${pvdag} --Nw ${Nw} \
-  --mpi 2.2.2.1 --grid 16.16.16.32 --Ls ${Ls} --mass ${mass} --M5 ${M5} --b 1.0 --c 0.0 ${OPT} \
+  --mpi ${mpigrid} --grid 16.16.16.32 --Ls ${Ls} --mass ${mass} --M5 ${M5} --b 1.0 --c 0.0 ${OPT} \
   > ${logDir}/EvecOverlap_Shamir_Ls${Ls}_M5${M5}_m${mass}_w456331_v456327_${SLURM_JOB_ID}.log
 echo "exit $?"
