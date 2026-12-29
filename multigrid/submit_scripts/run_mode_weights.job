@@ -1,0 +1,79 @@
+#!/bin/bash
+
+# pv-inv-spec: physical or ladder? Total weight of each PV^dag M eigenvector in the low PV^-1 M modes (W_ov) and in the low
+# PV^dag PV levels (W_PV), on both volumes, from saved eigenvectors. Shamir, m 0.1. One node, no solves, no new eigenvectors.
+#   sbatch run_mode_weights.job                              everything, in sequence
+#   sbatch --export=ALL,PARTS=8 run_mode_weights.job         one part: 8, 16ov or 16lev (colon separated)
+# Parts:
+#   8      8^4, Ls 8-32, M5 1.4 and 1.8 (452259-452262): W_ov. W_PV is already in the logs of 456330 (12 doublets).
+#   16ov   16^3 x 32, Ls 32, M5 1.4: W_ov again (463018), now with the inner products saved, so the range of lambda can be varied.
+#   16lev  16^3 x 32, same modes: W_PV with NDOUB doublets. The 12 of 456331 stop at mu = 0.0193; the arc reaches |theta| = 0.028.
+# Output: <spectra>/<config>/ModeWeights_<jobid>/Ls<Ls>_M5<M5>/{PVinvM_span,evec_products,evec_overlaps,...}.txt; W_PV in the 16lev log.
+# Memory: up to 132 GB of vectors plus 16 GB of --shm.
+
+#SBATCH --job-name=mode_weights
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH --mem=0
+#SBATCH -t 04:00:00
+
+set -o pipefail
+PARTS=${PARTS:-8:16ov:16lev}
+NDOUB=${NDOUB:-40}
+mass=0.1
+MPIRUN='srun -N1 -n1'
+
+homedir=/sdcc/u/poare
+cd ${homedir}/Grid/build/examples || exit 1
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+# overlap <config> <vol> <Ls> <M5> <dir of PVinvM_evecs> <dir of PVdagM_evecs> <Nw>
+overlap() {
+  local root=$1 vol=$2 Ls=$3 M5=$4 vdir=$5 wdir=$6 nw=$7
+  local out="${homedir}/lqcd/multigrid/spectra/${root}/ModeWeights_${SLURM_JOB_ID}/Ls${Ls}_M5${M5}"
+  local log="${homedir}/lqcd/multigrid/logs/${root}/ModeWeights_ov_Shamir_Ls${Ls}_M5${M5}_m${mass}_${SLURM_JOB_ID}.log"
+  for f in ${vdir}/PVinvM_evecs ${wdir}/PVdagM_evecs; do
+    [ -s ${f} ] || { echo "SKIP ${root} Ls ${Ls} M5 ${M5}: no ${f}"; return; }
+  done
+  mkdir -p ${out} || return
+  $MPIRUN ./Example_pvdagm_evec_diag 20 ${homedir}/PETSc-Grid/${root} ${out} --evecDir ${vdir} --pvdagDir ${wdir} --Nw ${nw} \
+    --mpi 1.1.1.1 --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} --b 1.0 --c 0.0 ${OPT} > ${log}
+  echo "overlap ${root} Ls ${Ls} M5 ${M5}: exit $?"
+}
+
+stg8="/hpcgpfs01/work/lqcd/staging/ckpoint_EODWF_lat.125/ks_evecs"
+stg16="/hpcgpfs01/work/lqcd/staging/RBC/ckpoint_lat.4000/ks_evecs"
+v16="${stg16}/PVinv_vs_PVdagM_Shamir_Ls32_m${mass}_Nm40_Nk20_evecdiag_453989/M5_1.40"
+w16="${stg16}/PVdagM_Shamir_Ls32_m${mass}_Nm96_Nk48_evecs_456331/M5_1.40"
+
+for part in ${PARTS//:/ }; do
+  case ${part} in
+    8)
+      for run in 8:452259 16:452260 24:452261 32:452262; do
+        IFS=: read Ls id <<< "${run}"
+        for M5 in 1.4 1.8; do
+          d="${stg8}/PVinv_vs_PVdagM_Shamir_Ls${Ls}_m${mass}_Nm40_Nk20_evecdiag_${id}/M5_${M5}0"
+          overlap ckpoint_EODWF_lat.125 8.8.8.8 ${Ls} ${M5} ${d} ${d} 20
+        done
+      done ;;
+    16ov)
+      overlap ckpoint_lat.4000 16.16.16.32 32 1.4 ${v16} ${w16} 48 ;;
+    16lev)
+      # Filter edge 4 sin^2(pi/2Ls) + 0.09, as in run_pvdagm_evec_weights.job
+      [ -s ${w16}/PVdagM_evecs ] || { echo "SKIP 16lev: no ${w16}/PVdagM_evecs"; continue; }
+      $MPIRUN ./Example_pvdagm_doublets ${homedir}/PETSc-Grid/ckpoint_lat.4000 unused --mpi 1.1.1.1 --grid 16.16.16.32 --Ls 32 --mass ${mass} --M5 1.4 \
+        --Ndoub ${NDOUB} --Nk $((NDOUB + 16)) --Nm $((NDOUB * 4)) --cheby-lo 0.0996 --evecs ${w16}/PVdagM_evecs --Nev 48 --no-solves ${OPT} \
+        > ${homedir}/lqcd/multigrid/logs/ckpoint_lat.4000/EvecWeights_Shamir_Ls32_M51.4_m${mass}_Nd${NDOUB}_evecs456331_${SLURM_JOB_ID}.log
+      echo "16lev: exit $?" ;;
+    *) echo "unknown part ${part}" ;;
+  esac
+done
