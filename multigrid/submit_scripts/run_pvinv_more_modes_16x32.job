@@ -1,0 +1,71 @@
+#!/bin/bash
+
+# pv-inv-spec: more low PV^-1 M modes on ckpoint_lat.4000 (16^3 x 32), Shamir, Ls 32, M5 1.4, m 0.1, for the weight w_phys of
+# the PV^dag M eigenvectors. 456327 has 20 modes, up to |lambda| = 0.114; the arc of PV^dag M needs about 0.14.
+#   sbatch run_pvinv_more_modes_16x32.job
+# Step 1: Example_pvinv_vs_pvdagm_spec --invert --noPVdagM. Low PV^-1 M modes as the largest eigenvalues of M^-1 PV.
+# Step 2: Example_pvdagm_evec_diag, inner products of those modes with the 48 PV^dag M eigenvectors of 456331. No solves.
+# If step 1 finishes but step 2 does not, rerun step 2 alone:
+#   sbatch -t 01:00:00 --export=ALL,STEP1ID=<job id of step 1> run_pvinv_more_modes_16x32.job
+# Time: 456327 took 38 s per solve on 8 nodes. This job does at most 50 + Nm + (maxIter - 1)(Nm - Nk) = 1950 solves, 20.5 h,
+#   which leaves 3.5 h for a slower machine and step 2. At maxIter step 1 stops and writes all Nk vectors; step 2 uses only the converged ones.
+# Storage: 25 MB x Ls per vector, 81 GB in staging. Nothing is deleted here.
+
+#SBATCH --job-name=pvinv_more_modes_16
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH --mem=0
+#SBATCH -t 24:00:00
+
+set -o pipefail
+MPIRUN='srun -N8 -n8'
+
+Ls=32; mass=0.1; M5=1.4; b=1.0; c=0.0
+Nm=200; Nk=100; Nstop=80; maxIter=18
+STEP1ID=${STEP1ID:-""}
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+stgDir="/hpcgpfs01/work/lqcd/staging/RBC/${root}/ks_evecs"
+runname="PVinvM_Shamir_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_evecs_${STEP1ID:-${SLURM_JOB_ID}}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}/${runname}"
+wDir="${stgDir}/PVdagM_Shamir_Ls${Ls}_m${mass}_Nm96_Nk48_evecs_456331/M5_${M5}0"
+mkdir -p ${logDir} ${specDir}/M5_${M5}0 ${stgDir} || exit 1
+
+[ -s ${wDir}/PVdagM_evecs ] || { echo "missing ${wDir}/PVdagM_evecs"; exit 1; }
+
+cd ${homedir}/Grid/build/examples || exit 1
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+OPT2='  --auto-tune --verbose_add cg_performance '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+# Step 1: PV^-1 M modes, eigenvectors to staging
+if [ -z "${STEP1ID}" ]; then
+  avail=$(df -Pk ${stgDir} | awk 'NR==2 {print int($4/1048576)}')
+  [ "${avail}" -ge 120 ] || { echo "only ${avail} GB free in staging, 81 needed"; exit 1; }
+  $MPIRUN ./Example_pvinv_vs_pvdagm_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir} EvalNormSmall --mpi ${mpigrid} --grid ${vol} \
+    --Ls ${Ls} --mass ${mass} --M5 ${M5} --b ${b} --c ${c} --noPVdagM --invert --evecDir ${stgDir}/${runname} ${OPT} ${OPT2} \
+    > ${logDir}/${runname}.log || { echo "step 1 failed"; exit 1; }
+  echo "step 1: $(grep 'Converged with' ${logDir}/${runname}.log)"
+fi
+
+# Step 2: inner products with the PV^dag M eigenvectors of 456331
+[ -s ${stgDir}/${runname}/M5_${M5}0/PVinvM_evecs ] || { echo "missing PVinvM_evecs of ${runname}"; exit 1; }
+$MPIRUN ./Example_pvdagm_evec_diag ${Nk} ${inFile} ${specDir}/M5_${M5}0 --evecDir ${stgDir}/${runname}/M5_${M5}0 --pvdagDir ${wDir} --Nw 48 \
+  --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} --b ${b} --c ${c} ${OPT} \
+  > ${logDir}/EvecOverlap_${runname}_w456331_${SLURM_JOB_ID}.log
+echo "step 2: exit $?"
+du -sh ${stgDir}/${runname}
