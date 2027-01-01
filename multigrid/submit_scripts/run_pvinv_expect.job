@@ -1,0 +1,74 @@
+#!/bin/bash
+
+# pv-inv-spec: physical or ladder without a cutoff. Expectation value of PV^-1 M in each PV^dag M eigenvector w,
+#   e = <w, PV^-1 M w> / <w, w> = theta <w, (PV^dag PV)^-1 w> / <w, w>,
+# which is lambda if w is an eigenvector of PV^-1 M and 1 if w is an eigenvector of PV^dag PV. Shamir, m 0.1.
+# One PV solve per mode, on saved eigenvectors (Example_pvdagm_evec_diag --pvinv). Does not need 463596.
+#   sbatch run_pvinv_expect.job                              both volumes, in sequence
+#   sbatch --export=ALL,PARTS=16 run_pvinv_expect.job        one part: 8 or 16
+# Parts:
+#   8      8^4, Ls 8-32, M5 1.4 and 1.8: the 20 PV^dag M modes of each of 452259-452262
+#   16     16^3 x 32, Ls 32, M5 1.4: the 48 PV^dag M modes of 456331
+# Output: <spectra>/<config>/PVinvExpect_<jobid>/Ls<Ls>_M5<M5>/PVinvM_expect.txt. Each mode is also printed to the log as it is
+#   done, so a job that runs out of time keeps the finished ones.
+# Time: a 16^3 PV solve took 16 s on 8 nodes (453989), so about 2 h here for 48 of them.
+# Memory: up to 132 GB of vectors plus 16 GB of --shm.
+
+#SBATCH --job-name=pvinv_expect
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH --mem=0
+#SBATCH -t 08:00:00
+
+set -o pipefail
+PARTS=${PARTS:-8:16}
+mass=0.1
+MPIRUN='srun -N1 -n1'
+
+homedir=/sdcc/u/poare
+cd ${homedir}/Grid/build/examples || exit 1
+grep -qa '<PVinvM>' Example_pvdagm_evec_diag || { echo "Example_pvdagm_evec_diag has no --pvinv: rebuild it"; exit 1; }
+
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+# expect <config> <vol> <Ls> <M5> <dir of PVinvM_evecs> <dir of PVdagM_evecs> <Nw>
+expect() {
+  local root=$1 vol=$2 Ls=$3 M5=$4 vdir=$5 wdir=$6 nw=$7
+  local out="${homedir}/lqcd/multigrid/spectra/${root}/PVinvExpect_${SLURM_JOB_ID}/Ls${Ls}_M5${M5}"
+  local log="${homedir}/lqcd/multigrid/logs/${root}/PVinvExpect_Shamir_Ls${Ls}_M5${M5}_m${mass}_${SLURM_JOB_ID}.log"
+  for f in ${vdir}/PVinvM_evecs ${wdir}/PVdagM_evecs; do
+    [ -s ${f} ] || { echo "SKIP ${root} Ls ${Ls} M5 ${M5}: no ${f}"; return; }
+  done
+  mkdir -p ${out} || return
+  $MPIRUN ./Example_pvdagm_evec_diag 20 ${homedir}/PETSc-Grid/${root} ${out} --evecDir ${vdir} --pvdagDir ${wdir} --Nw ${nw} --pvinv \
+    --mpi 1.1.1.1 --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} --b 1.0 --c 0.0 ${OPT} > ${log}
+  echo "expect ${root} Ls ${Ls} M5 ${M5}: exit $?"
+}
+
+stg8="/hpcgpfs01/work/lqcd/staging/ckpoint_EODWF_lat.125/ks_evecs"
+stg16="/hpcgpfs01/work/lqcd/staging/RBC/ckpoint_lat.4000/ks_evecs"
+
+for part in ${PARTS//:/ }; do
+  case ${part} in
+    8)
+      for run in 8:452259 16:452260 24:452261 32:452262; do
+        IFS=: read Ls id <<< "${run}"
+        for M5 in 1.4 1.8; do
+          d="${stg8}/PVinv_vs_PVdagM_Shamir_Ls${Ls}_m${mass}_Nm40_Nk20_evecdiag_${id}/M5_${M5}0"
+          expect ckpoint_EODWF_lat.125 8.8.8.8 ${Ls} ${M5} ${d} ${d} 20
+        done
+      done ;;
+    16)
+      expect ckpoint_lat.4000 16.16.16.32 32 1.4 "${stg16}/PVinv_vs_PVdagM_Shamir_Ls32_m${mass}_Nm40_Nk20_evecdiag_453989/M5_1.40" \
+        "${stg16}/PVdagM_Shamir_Ls32_m${mass}_Nm96_Nk48_evecs_456331/M5_1.40" 48 ;;
+    *) echo "unknown part ${part}" ;;
+  esac
+done
