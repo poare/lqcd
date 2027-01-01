@@ -1,0 +1,81 @@
+#!/bin/bash
+
+# pv-inv-spec: PV^dag M eigenvectors on ckpoint_lat.4000 (16^3 x 32) at Ls 8, 16, 24, Shamir, M5 1.4, m 0.1. With 456331 (Ls 32) this
+# shows how ladder modes join the overlap-like arc as Ls grows, as on 8^4.
+#   sbatch run_pvdagm_evec_Lsscan_16x32.job
+# For each Ls in turn:
+#   Step 1: Example_pvinv_vs_pvdagm_spec --noPVinv, the 48 lowest PV^dag M modes, eigenvectors to staging (as 456331).
+#   Step 2: Example_pvdagm_doublets --evecs --no-solves, rho and the weight in the NDOUB lowest PV^dag PV doublets (as 463053).
+# An Ls that is finished is kept if a later one runs out of time. Options, e.g. --export=ALL,RUNS=16:5000
+#   RUNS      colon pairs Ls:maxIter, separated by +. Default 24:900+8:1800+16:2600
+#   STEP1ID   job id whose eigenvectors to use; skips step 1 for every Ls in RUNS
+# Time: 456331 took 376 restarts of 23 s at Ls 32. With Nm 40, Ls 8 and 16 needed 7 to 10 times more restarts than Ls 32, so maxIter caps
+#   the three solves at about 22 h in total. At maxIter all 48 vectors are still written; use the residuals in PVdagM_krein.txt.
+# Storage: 48 vectors of 25 MB x Ls, 58 GB in staging for the three. Nothing is deleted here.
+
+#SBATCH --job-name=pvdagm_evec_Ls_16
+#SBATCH --nodes=8
+#SBATCH --ntasks-per-node=1
+#SBATCH --partition=riken
+#SBATCH -q riken
+#SBATCH --account=rbrcgeneral
+#SBATCH --mem=0
+#SBATCH -t 24:00:00
+
+set -o pipefail
+RUNS=${RUNS:-24:900+8:1800+16:2600}
+NDOUB=${NDOUB:-40}
+STEP1ID=${STEP1ID:-""}
+MPIRUN='srun -N8 -n8'
+
+mass=0.1; M5=1.4; b=1.0; c=0.0
+Nm=96; Nk=48; Nstop=40
+
+root="ckpoint_lat.4000"
+homedir=/sdcc/u/poare
+inFile="${homedir}/PETSc-Grid/${root}"
+logDir="${homedir}/lqcd/multigrid/logs/${root}"
+specDir="${homedir}/lqcd/multigrid/spectra/${root}"
+stgDir="/hpcgpfs01/work/lqcd/staging/RBC/${root}/ks_evecs"
+mkdir -p ${logDir} ${stgDir} || exit 1
+
+cd ${homedir}/Grid/build/examples || exit 1
+
+mpigrid=2.2.2.1
+vol=16.16.16.32
+OPT='  --shm-mpi 0 --shm 16384  --comms-overlap --comms-concurrent --dslash-asm '
+
+export OMP_NUM_THREADS=64
+export OMP_PLACES=0:64:1
+
+module load openmpi
+
+if [ -z "${STEP1ID}" ]; then
+  avail=$(df -Pk ${stgDir} | awk 'NR==2 {print int($4/1048576)}')
+  [ "${avail}" -ge 90 ] || { echo "only ${avail} GB free in staging, 58 needed"; exit 1; }
+fi
+id=${STEP1ID:-${SLURM_JOB_ID}}
+
+for run in ${RUNS//+/ }; do
+  IFS=: read Ls maxIter <<< "${run}"
+  runname="PVdagM_Shamir_Ls${Ls}_m${mass}_Nm${Nm}_Nk${Nk}_evecs_${id}"
+  evecs="${stgDir}/${runname}/M5_${M5}0/PVdagM_evecs"
+
+  # Step 1: PV^dag M modes, eigenvectors to staging
+  if [ -z "${STEP1ID}" ]; then
+    mkdir -p ${specDir}/${runname} || exit 1
+    $MPIRUN ./Example_pvinv_vs_pvdagm_spec ${Nm} ${Nk} ${maxIter} ${Nstop} ${inFile} ${specDir}/${runname} EvalNormSmall --mpi ${mpigrid} --grid ${vol} \
+      --Ls ${Ls} --mass ${mass} --M5 ${M5} --b ${b} --c ${c} --noPVinv --residuals --evecDir ${stgDir}/${runname} ${OPT} --auto-tune --verbose_add cg_performance \
+      > ${logDir}/${runname}.log || { echo "Ls ${Ls}: step 1 failed"; continue; }
+    echo "Ls ${Ls} step 1: $(grep -a 'Number of evecs converged' ${logDir}/${runname}.log | tail -1)"
+  fi
+
+  # Step 2: rho and the PV^dag PV doublet weights. The filter starts above the levels wanted, at 4 sin^2(pi/2Ls) + 0.09
+  [ -s ${evecs} ] || { echo "SKIP Ls ${Ls}: no ${evecs}"; continue; }
+  lo=$(awk -v L=${Ls} 'BEGIN { s = sin(atan2(0,-1)/(2*L)); printf "%.4f", 4*s*s + 0.09 }')
+  $MPIRUN ./Example_pvdagm_doublets ${inFile} unused --mpi ${mpigrid} --grid ${vol} --Ls ${Ls} --mass ${mass} --M5 ${M5} \
+    --Ndoub ${NDOUB} --Nk $((NDOUB + 16)) --Nm $((NDOUB * 4)) --cheby-lo ${lo} --evecs ${evecs} --Nev ${Nk} --no-solves ${OPT} \
+    > ${logDir}/EvecWeights_Shamir_Ls${Ls}_M5${M5}_m${mass}_Nd${NDOUB}_evecs${id}_${SLURM_JOB_ID}.log
+  echo "Ls ${Ls} step 2: exit $?"
+  du -sh ${stgDir}/${runname}
+done
